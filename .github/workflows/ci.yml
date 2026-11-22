@@ -1,0 +1,26 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      UV_TORCH_BACKEND: cpu  # on Linux, plain torch would pull the ~2 GB CUDA build
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+          enable-cache: true
+      - run: uv venv
+      - run: uv pip install -r requirements-dev.txt --override overrides.txt
+      - run: uv run --no-sync ruff check .
+      - run: uv run --no-sync pytest -q
