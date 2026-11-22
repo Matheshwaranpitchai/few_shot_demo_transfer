@@ -1,0 +1,3 @@
+# LeRobot pulls in opencv-python-headless (no windows), which would shadow opencv-python:
+# both install the same `cv2` module. This marker is never true, so uv drops the package.
+opencv-python-headless; sys_platform == 'never'
