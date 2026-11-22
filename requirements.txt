@@ -1,0 +1,5 @@
+# Install with: uv pip install -r requirements.txt --override overrides.txt
+lerobot[feetech]==0.7.*
+numpy>=2.0,<2.3  # LeRobot 0.7 caps numpy below 2.3
+opencv-python>=4.8,<5  # GUI build for cv2.imshow; 5.0 wheels lack calibrateRobotWorldHandEye
+transformers>=5,<6  # DINOv2, weights download on first use
