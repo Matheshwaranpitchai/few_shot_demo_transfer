@@ -43,16 +43,17 @@ class Follower:
 
 
 class Leader:
-    """Standard SO-100 / SO-101 leader arm through LeRobot."""
+    """Any LeRobot teleoperator, chosen by its type name: "so101_leader" (the standard leader, default),
+    "so100_leader", or an installed plugin such as "encoder_leader"."""
 
-    def __init__(self, port: str, robot_id: str, model: str = "so101"):
-        from lerobot.teleoperators.so_leader import SO100Leader, SO100LeaderConfig, SO101Leader, SO101LeaderConfig
+    def __init__(self, port: str, robot_id: str, teleop_type: str = "so101_leader"):
+        import lerobot.teleoperators.so_leader  # noqa: F401  registers the standard leader types
+        from lerobot.teleoperators import TeleoperatorConfig, make_teleoperator_from_config
+        from lerobot.utils.import_utils import register_third_party_plugins
 
-        leader_class, config_class = {
-            "so100": (SO100Leader, SO100LeaderConfig),
-            "so101": (SO101Leader, SO101LeaderConfig),
-        }[model]
-        self._leader = leader_class(config_class(port=port, id=robot_id))
+        register_third_party_plugins()  # imports every installed lerobot_teleoperator_* package
+        config = TeleoperatorConfig.get_choice_class(teleop_type)(port=port, id=robot_id)
+        self._leader = make_teleoperator_from_config(config)
         self._leader.connect()
 
     def read(self) -> dict[str, float]:
@@ -61,6 +62,19 @@ class Leader:
 
     def disconnect(self) -> None:
         self._leader.disconnect()
+
+
+class FakeLeader:
+    """Stands in for Leader in tests: reads back whatever pose it is set to."""
+
+    def __init__(self, pose: dict[str, float]):
+        self.pose = dict(pose)
+
+    def read(self) -> dict[str, float]:
+        return dict(self.pose)
+
+    def disconnect(self) -> None:
+        pass
 
 
 class FakeFollower:
