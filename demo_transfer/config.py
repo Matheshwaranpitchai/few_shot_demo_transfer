@@ -85,6 +85,8 @@ DEFAULTS = {
         "scene": {"index": 0, "width": 1280, "height": 720, "fps": 30, "rotation": 0},
         "wrist": {"index": 1, "width": 1280, "height": 720, "fps": 30, "rotation": 0},
     },
+    # Print docs/charuco_board_A4.pdf at 100% scale (no "fit to page") and measure one square: these defaults
+    # match it. square_mm sets the scale of every distance the hand-eye calibration measures.
     # The printed ChArUco board: a chessboard whose white squares hold ArUco markers (small
     # black-and-white codes), so every corner can be identified even when part of the board is hidden.
     "board": {
