@@ -1,7 +1,7 @@
 """Hardware check for leader teleop (#14). Run from the repo root:
 
     python scripts/check_teleop.py --port COM6 --id my_follower --leader-port COM3 --leader-id my_leader
-        [--leader-type so101_leader | encoder_leader] [--model so100] [--seconds 20]
+        [--leader-type so101_leader | encoder_leader] [--seconds 20]
 
 The follower glides to the leader's pose (no jump), then follows the leader live. Ctrl+C stops early;
 the follower's torque turns off on exit, so support the arm.
@@ -22,14 +22,13 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--port", required=True)
     parser.add_argument("--id", required=True)
-    parser.add_argument("--model", default="so101", choices=["so100", "so101"])
     parser.add_argument("--leader-port", required=True)
     parser.add_argument("--leader-id", required=True)
     parser.add_argument("--leader-type", default="so101_leader")
     parser.add_argument("--seconds", type=float, default=20.0)
     args = parser.parse_args()
 
-    follower = Follower(args.port, args.id, args.model)
+    follower = Follower(args.port, args.id)
     leader = Leader(args.leader_port, args.leader_id, args.leader_type)
     try:
         before = follower.read()

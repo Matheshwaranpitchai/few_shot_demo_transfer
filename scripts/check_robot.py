@@ -1,6 +1,6 @@
 """Hardware check for the robot interface (#3). Run from the repo root:
 
-    python scripts/check_robot.py --port COM5 --id my_follower [--model so100]
+    python scripts/check_robot.py --port COM5 --id my_follower
 
 Moves shoulder_pan +5 deg and back, then opens and closes the gripper while printing its position and load.
 Keep the workspace clear and a hand near the power switch.
@@ -25,10 +25,9 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--port", required=True)
     parser.add_argument("--id", required=True, help="the follower id you used for LeRobot calibration")
-    parser.add_argument("--model", default="so101", choices=["so100", "so101"])
     args = parser.parse_args()
 
-    robot = Follower(args.port, args.id, args.model)
+    robot = Follower(args.port, args.id)
     try:
         start = robot.read()
         print("start pose:", {k: round(v, 1) for k, v in start.items()})

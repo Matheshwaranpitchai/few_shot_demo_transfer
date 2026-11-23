@@ -5,7 +5,7 @@ Every number below is a starting default kept in a config file.
 
 ## Scope
 
-- **Robot:** SO-100 / SO-101 follower, single arm, driven through LeRobot. Leader arm: any LeRobot teleoperator, chosen by its type name: the standard `so101_leader` (default), `so100_leader`, or an installed plugin such as `encoder_leader`. No leader-specific code.
+- **Robot:** SO-101 follower (SO-100 not supported in v1), single arm, driven through LeRobot. Leader arm: any LeRobot teleoperator, chosen by its type name: the standard `so101_leader` (default) or an installed plugin such as `encoder_leader`. No leader-specific code.
 - **Install:** `uv pip install -r requirements.txt --override overrides.txt`. The override keeps LeRobot's headless OpenCV out, so the GUI build (`opencv-python<5`) is the only `cv2`.
 - **Cameras:** one fixed RGB **Scene Camera** and one RGB **Wrist Camera**.
 - **Computer:** CPU-only laptop. Plain `python script.py`, dependencies in `requirements.txt` (on Linux, point torch at the CPU wheel index).
