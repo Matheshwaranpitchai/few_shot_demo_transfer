@@ -1,7 +1,6 @@
 """Hardware check for the robot interface (#3). Run from the repo root:
 
     python scripts/check_robot.py --port COM5 --id my_follower [--model so100]
-        [--leader-port COM6 --leader-id my_leader]
 
 Moves shoulder_pan +5 deg and back, then opens and closes the gripper while printing its position and load.
 Keep the workspace clear and a hand near the power switch.
@@ -14,7 +13,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from demo_transfer.robot import Follower, Leader  # noqa: E402
+from demo_transfer.robot import Follower  # noqa: E402
 
 
 def settle(robot, seconds=1.5):
@@ -27,8 +26,6 @@ def main():
     parser.add_argument("--port", required=True)
     parser.add_argument("--id", required=True, help="the follower id you used for LeRobot calibration")
     parser.add_argument("--model", default="so101", choices=["so100", "so101"])
-    parser.add_argument("--leader-port")
-    parser.add_argument("--leader-id")
     args = parser.parse_args()
 
     robot = Follower(args.port, args.id, args.model)
@@ -55,11 +52,6 @@ def main():
         print(f"closed on object: position {pose['gripper']:5.1f}, load {robot.read_gripper_load():.0f}")
         robot.command({"gripper": start["gripper"]})
         settle(robot)
-
-        if args.leader_port:
-            leader = Leader(args.leader_port, args.leader_id, args.model)
-            print("leader pose:", {k: round(v, 1) for k, v in leader.read().items()})
-            leader.disconnect()
     finally:
         robot.disconnect()
 
