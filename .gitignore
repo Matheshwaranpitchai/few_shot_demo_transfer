@@ -7,3 +7,4 @@ __pycache__/
 # Calibration results and taught Skills are per-machine data
 calibration/
 skills/
+config.json
