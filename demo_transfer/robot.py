@@ -10,16 +10,12 @@ JOINTS = ARM_JOINTS + ("gripper",)
 
 
 class Follower:
-    """SO-100 / SO-101 follower arm through LeRobot."""
+    """SO-101 follower arm through LeRobot."""
 
-    def __init__(self, port: str, robot_id: str, model: str = "so101"):
-        from lerobot.robots.so_follower import SO100Follower, SO100FollowerConfig, SO101Follower, SO101FollowerConfig
+    def __init__(self, port: str, robot_id: str):
+        from lerobot.robots.so_follower import SO101Follower, SO101FollowerConfig
 
-        robot_class, config_class = {
-            "so100": (SO100Follower, SO100FollowerConfig),
-            "so101": (SO101Follower, SO101FollowerConfig),
-        }[model]
-        self._robot = robot_class(config_class(port=port, id=robot_id))
+        self._robot = SO101Follower(SO101FollowerConfig(port=port, id=robot_id))
         self._robot.connect()
 
     def read(self) -> dict[str, float]:
@@ -44,7 +40,7 @@ class Follower:
 
 class Leader:
     """Any LeRobot teleoperator, chosen by its type name: "so101_leader" (the standard leader, default),
-    "so100_leader", or an installed plugin such as "encoder_leader"."""
+    or an installed plugin such as "encoder_leader"."""
 
     def __init__(self, port: str, robot_id: str, teleop_type: str = "so101_leader"):
         import lerobot.teleoperators.so_leader  # noqa: F401  registers the standard leader types
