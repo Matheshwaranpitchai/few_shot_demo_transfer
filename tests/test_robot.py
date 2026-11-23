@@ -1,4 +1,4 @@
-from fsdt.robot import JOINTS, FakeFollower
+from demo_transfer.robot import JOINTS, FakeFollower
 
 
 def test_command_is_reached_and_read_back():
