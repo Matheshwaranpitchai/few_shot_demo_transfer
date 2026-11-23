@@ -1,7 +1,7 @@
 """The only module that talks to LeRobot.
 
-Units are LeRobot's: arm joints in degrees, gripper position 0-100 (lower = more closed; check on the
-real arm in #3), gripper load in raw servo units.
+Units are LeRobot's: arm joints in degrees, gripper position 0-100 (lower = more closed),
+gripper load in raw servo units (positive while closing; an SO-101 closed hard on an object reads ~500).
 A pose is a dict {joint name: value} over JOINTS.
 """
 
@@ -27,7 +27,6 @@ class Follower:
         return {joint: float(observation[f"{joint}.pos"]) for joint in JOINTS}
 
     def read_gripper_load(self) -> float:
-        # shortcut: register name not confirmed against LeRobot 0.7's table, check on the real arm in #3
         return float(self._robot.bus.sync_read("Present_Load", "gripper")["gripper"])
 
     def command(self, pose: dict[str, float]) -> None:
@@ -72,7 +71,7 @@ class FakeFollower:
     """
 
     def __init__(self, start: dict[str, float] | None = None, object_width: float | None = None,
-                 held_load: float = 300.0):
+                 held_load: float = 500.0):
         self.pose = dict(start or dict.fromkeys(JOINTS, 0.0))
         self.object_width = object_width
         self.held_load = held_load
