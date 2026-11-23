@@ -45,7 +45,8 @@ def _rotvec(r):
 
 
 def _load_chain(urdf, tool_link):
-    """Joints from the root down to tool_link: [(name or None if fixed, 4x4 origin, axis, (lower, upper) rad)]."""
+    """Joints from the root down to tool_link:
+    [(name or None if fixed, 4x4 origin, axis, (lower, upper) rad, child link name)]."""
     # findall, not iter: <transmission> blocks also contain <joint> tags
     joints = {j.find("child").get("link"): j for j in ET.parse(urdf).getroot().findall("joint")}
     chain, link = [], tool_link
@@ -59,7 +60,7 @@ def _load_chain(urdf, tool_link):
         axis = np.array(list(map(float, j.find("axis").get("xyz").split()))) if moving else None
         limit = j.find("limit")
         limits = (float(limit.get("lower")), float(limit.get("upper"))) if moving and limit is not None else None
-        chain.append((j.get("name") if moving else None, t, axis, limits))
+        chain.append((j.get("name") if moving else None, t, axis, limits, link))
         link = j.find("parent").get("link")
     return chain[::-1]
 
@@ -70,12 +71,14 @@ class Kinematics:
         names = [name for name, *_ in self.chain if name]
         assert names == list(ARM_JOINTS), names
         self.offsets = np.radians([(offsets or {}).get(j, 0.0) for j in ARM_JOINTS])
-        self.limits = np.array([limits for name, _, _, limits in self.chain if name])
+        self.limits = np.array([limits for name, _, _, limits, _ in self.chain if name])
+        self.lower, self.upper = self.limits[:, 0], self.limits[:, 1]  # URDF radians
 
-    def _frames(self, q_rad):
-        """Tool pose, plus each moving joint's (axis, position) in the base frame."""
+    def _frames(self, q_rad, poses=None):
+        """Tool pose, plus each moving joint's (axis, position) in the base frame. Fills `poses` with every
+        link's pose along the chain when given a dict."""
         t, axes, i = np.eye(4), [], 0
-        for name, origin, axis, _ in self.chain:
+        for name, origin, axis, _, child in self.chain:
             t = t @ origin
             if name:
                 axes.append((t[:3, :3] @ axis, t[:3, 3].copy()))
@@ -83,7 +86,18 @@ class Kinematics:
                 rot[:3, :3] = _axis_angle(axis, q_rad[i])
                 t = t @ rot
                 i += 1
+            if poses is not None:
+                poses[child] = t
         return t, axes
+
+    # URDF-radian versions (offsets already applied), used by the calibration and viewpoint planning.
+    def links(self, q_rad, names=(TOOL_LINK,)) -> dict[str, np.ndarray]:
+        poses = {}
+        self._frames(np.asarray(q_rad, dtype=float), poses)
+        return {name: poses[name] for name in names}
+
+    def tool(self, q_rad) -> np.ndarray:
+        return self._frames(np.asarray(q_rad, dtype=float))[0]
 
     def _urdf_rad(self, q: dict[str, float]):
         return np.radians([q[j] for j in ARM_JOINTS]) + self.offsets
