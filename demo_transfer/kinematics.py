@@ -91,10 +91,10 @@ class Kinematics:
         return t, axes
 
     # URDF-radian versions (offsets already applied), used by the calibration and viewpoint planning.
-    def links(self, q_rad, names=(TOOL_LINK,)) -> dict[str, np.ndarray]:
+    def links(self, q_rad, links=(TOOL_LINK,)) -> dict[str, np.ndarray]:
         poses = {}
         self._frames(np.asarray(q_rad, dtype=float), poses)
-        return {name: poses[name] for name in names}
+        return {name: poses[name] for name in links}
 
     def tool(self, q_rad) -> np.ndarray:
         return self._frames(np.asarray(q_rad, dtype=float))[0]
