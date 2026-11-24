@@ -1,4 +1,4 @@
-"""Lens calibration with a hand-held ChArUco board (used for the scene camera).
+"""Lens calibration with a hand-held ChArUco board (used for the external camera).
 
 The user moves the board while the live view guides them through a checklist: the
 board in each cell of a 3x3 grid over the image, and tilted in four directions.
@@ -6,7 +6,7 @@ A view is captured automatically once the board has been held still for 0.2 s in
 pose that differs from the views already captured. The wrist camera's lens is
 calibrated during `calibrate_robot` instead, where the robot moves the camera.
 
-Usage:  python scripts/calibrate_lens.py [--camera scene|wrist]
+Usage:  python scripts/calibrate_lens.py [--camera external|wrist]
 Output: calibration/<camera>_lens.json and the captured images in calibration/<camera>_lens_images/
 """
 
@@ -29,7 +29,7 @@ Output: calibration/<camera>_lens.json and the captured images in calibration/<c
 #   - Calls: board.Board / detect / calibrate_lens, board.lens_to_json, config.save_json.
 #   - Calls: ui.open_camera / HoldDetector / corner_motion / draw_* / show.
 # main()
-#   - Command line (--camera, --scene N, ...), loads config, starts run.
+#   - Command line (--camera, --external N, ...), loads config, starts run.
 #   - Called by: `python scripts/calibrate_lens.py`.
 # The saved lens is used later by: calibrate_robot, record, segment, replay.
 # ---------------------------------------------------------------------------------------------
@@ -198,7 +198,7 @@ def draw_grid(image, target):
 
 def run(camera_name, settings):
     # Inputs:
-    # - camera_name: "scene" or "wrist".
+    # - camera_name: "external" or "wrist".
     # - settings: the whole config (a dict of dicts).
     # What K is (the result of all this):
     # - A 3x3 matrix with 4 numbers that describe the camera as an ideal pinhole camera.
@@ -209,7 +209,7 @@ def run(camera_name, settings):
     #   - Ours: (659, 348), close to the middle (640, 360) but not exactly.
     # - dist (5 numbers) then adds the lens's bending on top of the pinhole model.
     board = Board(settings["board"])
-    # - Opens the USB camera (settings["cameras"]["scene"]: index, size, fps, rotation).
+    # - Opens the USB camera (settings["cameras"]["external"]: index, size, fps, rotation).
     camera = ui.open_camera(settings["cameras"][camera_name], camera_name)
     # - Tracks "has the board been still for 0.2 s?" across frames (see ui.HoldDetector).
     hold = ui.HoldDetector()
@@ -221,7 +221,7 @@ def run(camera_name, settings):
     # - list + list joins them: 9 cell names, then the 4 tilt names (list(dict) = its keys).
     # - 13 targets, in the order they are asked for.
     checklist = CELL_NAMES + list(TILT_EDGES)
-    # - Path / "text" joins paths: calibration/scene_lens_images.
+    # - Path / "text" joins paths: calibration/external_lens_images.
     image_dir = CALIB_DIR / f"{camera_name}_lens_images"
     # - Delete the images of an earlier calibration. ignore_errors=True: fine if it doesn't exist.
     # - Make the folder fresh. parents=True: also make calibration/ if it is missing.
@@ -353,11 +353,11 @@ def main():
     #   - description=__doc__: --help prints the docstring.
     #   - RawDescriptionHelpFormatter keeps the docstring's line breaks as written.
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    # - --camera scene|wrist. choices: any other value is refused. default if not given.
-    parser.add_argument("--camera", choices=["scene", "wrist"], default="scene")
-    # - Adds --scene N, --wrist N (camera index) and --scene-rotate / --wrist-rotate DEG.
+    # - --camera external|wrist. choices: any other value is refused. default if not given.
+    parser.add_argument("--camera", choices=["external", "wrist"], default="external")
+    # - Adds --external N, --wrist N (camera index) and --external-rotate / --wrist-rotate DEG.
     add_camera_args(parser)
-    # - Reads the actual command line -> args.camera, args.scene, ... (None if not given).
+    # - Reads the actual command line -> args.camera, args.external, ... (None if not given).
     args = parser.parse_args()
     # - load_config(): config.json merged over the defaults in config.py.
     # - apply_camera_args puts any command-line index/rotation into it.

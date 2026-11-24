@@ -7,7 +7,7 @@ Every number below is a starting default kept in a config file.
 
 - **Robot:** SO-101 follower (SO-100 not supported in v1), single arm, driven through LeRobot. Leader arm: any LeRobot teleoperator, chosen by its type name: the standard `so101_leader` (default) or an installed plugin such as `encoder_leader`. No leader-specific code.
 - **Install:** `uv pip install -r requirements.txt --override overrides.txt`. The override keeps LeRobot's headless OpenCV out, so the GUI build (`opencv-python<5`) is the only `cv2`.
-- **Cameras:** one fixed RGB **Scene Camera** and one RGB **Wrist Camera**.
+- **Cameras:** one fixed RGB **External Camera** and one RGB **Wrist Camera**.
 - **Computer:** CPU-only laptop. Plain `python script.py`, dependencies in `requirements.txt` (on Linux, point torch at the CPU wheel index).
 - **UI:** one OpenCV window showing the live camera frames with text instructions on top, driven from the keyboard and mouse. Slow work (DINOv2, IK) runs in a thread so the window keeps redrawing.
 - **Tasks:** rigid tabletop objects. A task is an ordered list of **Steps**, each one pick-and-place: **Picked Object** → **Place Target**.
@@ -21,10 +21,10 @@ Every number below is a starting default kept in a config file.
 
 ## Calibration
 
-- Two existing scripts are reused (Scene Camera lens calibration, and robot-to-camera hand-eye calibration). They are ported onto this project's own robot and kinematics code.
+- Two existing scripts are reused (External Camera lens calibration, and robot-to-camera hand-eye calibration). They are ported onto this project's own robot and kinematics code.
 - They output:
   - the lens intrinsics of both cameras
-  - the Scene Camera → base transform
+  - the External Camera → base transform
   - the Wrist Camera → gripper transform
   - the table plane
   - fitted joint zero offsets (shoulder lift, elbow, wrist flex), which the kinematics must apply
@@ -33,7 +33,7 @@ Every number below is a starting default kept in a config file.
 ## Teaching
 
 1. **Empty Scene**, taken once per session, with the arm at **Rest Pose**.
-2. **Place objects** outside the **Scan Zone**, which is drawn on the Scene Camera view. A task object inside the zone gets a warning: move it out, or type its height.
+2. **Place objects** outside the **Scan Zone**, which is drawn on the External Camera view. A task object inside the zone gets a warning: move it out, or type its height.
 3. **Find objects** by the background difference:
    - 5×5 blur, then LAB difference against the Empty Scene, with darkening weighted 0.3 so shadows count less.
    - Threshold 14, then 5×5 open and close.
@@ -92,6 +92,6 @@ Every number below is a starting default kept in a config file.
    - Lift 10 cm, then open the gripper to the width it had at that point in the Demonstration.
    - Find the object by DINOv2 patch similarity against its wrist Reference Views, and cast the centre ray onto the plane at the object's known height.
    - Yaw from a rough similarity mask fitted to the silhouette.
-   - If not found, fall back to the Scene Camera from Rest Pose.
+   - If not found, fall back to the External Camera from Rest Pose.
    - After 2 retries, stop and ask the user.
 8. **Esc** stops the arm at any time and holds its position.

@@ -1,7 +1,7 @@
 """Camera-to-robot calibration, hands-free once started.
 
 1. The user places the ChArUco board where the guide shows (flat, in front of the
-   robot, visible to the scene camera) and presses Enter.
+   robot, visible to the external camera) and presses Enter.
 2. The robot visits ~40 viewpoints above the board (see viewpoints.py). At each one it
    waits 2 s for the arm to stop swinging, then until the arm and the wrist image are
    still for 0.5 s, then captures the wrist image and the measured joint angles.
@@ -11,12 +11,12 @@
    - robot-world/hand-eye calibration: T_base_board and T_tool_wrist, then refined together
      with small zero-offset corrections for shoulder lift, elbow and wrist flex (the arm
      model's zeros differ from LeRobot's by a few degrees); inconsistent views are dropped
-   - the scene camera's view of the same board: T_base_scene = T_base_board @ T_scene_board^-1
+   - the external camera's view of the same board: T_base_external = T_base_board @ T_external_board^-1
    - the table plane, from the board plane
 
 Usage:  python scripts/calibrate_robot.py               capture, then solve
         python scripts/calibrate_robot.py --solve-only  re-solve the last capture (no robot needed)
-Needs:  calibration/scene_lens.json (run scripts/calibrate_lens.py first); the arm resting.
+Needs:  calibration/external_lens.json (run scripts/calibrate_lens.py first); the arm resting.
 Output: calibration/wrist_lens.json, calibration/extrinsics.json (previous ones kept in calibration/backups/);
         raw capture in calibration/robot_views/
 """
@@ -154,17 +154,17 @@ def show_screen(panels, lines, labels):
 
 # ----------------------------------------------------------------------------- capture
 
-def place_board(board, scene, wrist, scene_lens, guide):
-    """Wait until the scene camera sees the board still and the user presses Enter.
+def place_board(board, external, wrist, external_lens, guide):
+    """Wait until the external camera sees the board still and the user presses Enter.
 
-    Returns the scene image used, so the board pose can be recomputed when solving.
+    Returns the external image used, so the board pose can be recomputed when solving.
     """
-    K, dist, lens_size = scene_lens
+    K, dist, lens_size = external_lens
     hold = ui.HoldDetector()
     while True:
-        frame = scene.async_read()
+        frame = external.async_read()
         if (frame.shape[1], frame.shape[0]) != tuple(lens_size):
-            raise RuntimeError(f"Scene camera gives {frame.shape[1]}x{frame.shape[0]} but its lens was "
+            raise RuntimeError(f"External camera gives {frame.shape[1]}x{frame.shape[0]} but its lens was "
                                f"calibrated at {lens_size[0]}x{lens_size[1]}; recalibrate the lens.")
         shown, corners, ids = annotate(frame, board)
         still = hold.update(corners, ids) >= 1.0
@@ -173,22 +173,22 @@ def place_board(board, scene, wrist, scene_lens, guide):
             status = (f"Board found ({len(ids)}/{board.corner_count} corners, {rms:.2f} px). "
                       "Enter: start - THE ROBOT WILL MOVE", ui.GREEN)
         elif ids is None:
-            status = ("Scene camera: board not visible", ui.RED)
+            status = ("External camera: board not visible", ui.RED)
         else:
-            status = ("Scene camera: hold the board still", ui.YELLOW)
+            status = ("External camera: hold the board still", ui.YELLOW)
         key = show_screen([guide, shown, wrist.read_latest()], [
-            ("Place the board as shown | Esc: cancel", ui.WHITE), status], (None, scene.label, wrist.label))
+            ("Place the board as shown | Esc: cancel", ui.WHITE), status], (None, external.label, wrist.label))
         if key == ui.KEY_ENTER and still:
             return frame
 
 
-def capture_view(follower, board, scene, wrist, view_label):
+def capture_view(follower, board, external, wrist, view_label):
     """Wait for a still wrist view of the board with settled joints; None on timeout."""
     settle_end = time.monotonic() + SETTLE_S
     while time.monotonic() < settle_end:
-        show_screen([scene.read_latest(), wrist.read_latest()], [
+        show_screen([external.read_latest(), wrist.read_latest()], [
             (f"{view_label} | Esc: stop and return to rest", ui.WHITE), ("Letting the arm settle", ui.YELLOW)],
-            (scene.label, wrist.label))
+            (external.label, wrist.label))
     hold = ui.HoldDetector(hold_s=HOLD_S, still_px=HOLD_PX)
     previous = follower.read()
     deadline = time.monotonic() + VIEW_TIMEOUT_S
@@ -199,19 +199,19 @@ def capture_view(follower, board, scene, wrist, view_label):
         previous = q
         shown, corners, ids = annotate(frame, board)
         progress = hold.update(corners, ids, extra_still=settled)
-        show_screen([scene.read_latest(), shown], [
+        show_screen([external.read_latest(), shown], [
             (f"{view_label} | Esc: stop and return to rest", ui.WHITE),
             (f"Holding still {progress:.0%}" if ids is not None else "Wrist camera: looking for the board",
-             ui.GREEN if ids is not None else ui.YELLOW)], (scene.label, wrist.label))
+             ui.GREEN if ids is not None else ui.YELLOW)], (external.label, wrist.label))
         if progress >= 1.0:
             return frame, q
     return None
 
 
 def capture(settings, board, kin):
-    scene_lens_data = load_json(CALIB_DIR / "scene_lens.json")
-    check_rotation(scene_lens_data, settings["cameras"]["scene"], "scene")
-    scene_lens = lens_from_json(scene_lens_data)
+    external_lens_data = load_json(CALIB_DIR / "external_lens.json")
+    check_rotation(external_lens_data, settings["cameras"]["external"], "external")
+    external_lens = lens_from_json(external_lens_data)
     # Aim with the previous calibration if there is one (its joint offsets, camera mount and
     # lens); the solve then only refines it. Without one, nominal values are used.
     follower_settings, aim = dict(settings["follower"]), {}
@@ -226,7 +226,7 @@ def capture(settings, board, kin):
         print(f"Aiming with the previous calibration (delete {CALIB_DIR / 'extrinsics.json'} to start fresh).")
     follower = Arm(follower_settings)
     follower.connect()
-    scene = ui.open_camera(settings["cameras"]["scene"], "scene")
+    external = ui.open_camera(settings["cameras"]["external"], "external")
     wrist = ui.open_camera(settings["cameras"]["wrist"], "wrist")
     rest = follower.read()
     moved = False
@@ -239,19 +239,19 @@ def capture(settings, board, kin):
         print(f"Planned {len(views)} viewpoints.")
 
         guide = placement_guide(board, settings["board_placement_mm"])
-        scene_start = place_board(board, scene, wrist, scene_lens, guide)
+        external_start = place_board(board, external, wrist, external_lens, guide)
 
         shutil.rmtree(VIEWS_DIR, ignore_errors=True)
         VIEWS_DIR.mkdir(parents=True)
-        cv2.imwrite(str(VIEWS_DIR / "scene_start.png"), scene_start)
+        cv2.imwrite(str(VIEWS_DIR / "external_start.png"), external_start)
         records = []
         for index, q_view in enumerate(views):
             label = f"Viewpoint {index + 1}/{len(views)}"
             moved = True
             follower.move_to(follower.from_urdf(q_view), tick=lambda label=label: show_screen(
-                [scene.read_latest(), wrist.read_latest()], [(f"{label}: moving", ui.WHITE)],
-                (scene.label, wrist.label)))
-            result = capture_view(follower, board, scene, wrist, label)
+                [external.read_latest(), wrist.read_latest()], [(f"{label}: moving", ui.WHITE)],
+                (external.label, wrist.label)))
+            result = capture_view(follower, board, external, wrist, label)
             if result is None:
                 print(f"{label}: no still board view, skipped (last frame: skipped_{index + 1:02d}.png).")
                 cv2.imwrite(str(VIEWS_DIR / f"skipped_{index + 1:02d}.png"), wrist.async_read())
@@ -262,11 +262,11 @@ def capture(settings, board, kin):
             records.append({"image": name, "q_deg": q.tolist()})
 
         follower.move_to(rest, tick=lambda: show_screen(
-            [scene.read_latest(), wrist.read_latest()], [("Returning to rest", ui.WHITE)],
-            (scene.label, wrist.label)))
+            [external.read_latest(), wrist.read_latest()], [("Returning to rest", ui.WHITE)],
+            (external.label, wrist.label)))
         moved = False
         # The board must not have been bumped during the run; check it from the rest pose.
-        cv2.imwrite(str(VIEWS_DIR / "scene_end.png"), scene.async_read())
+        cv2.imwrite(str(VIEWS_DIR / "external_end.png"), external.async_read())
         save_json(VIEWS_DIR / "views.json", {
             "created": datetime.now().isoformat(timespec="seconds"),
             "joint_offsets_deg": follower_settings["joint_offsets_deg"],
@@ -283,7 +283,7 @@ def capture(settings, board, kin):
             print("Returning to rest...")
             follower.move_to(rest)
         follower.disconnect()
-        scene.disconnect()
+        external.disconnect()
         wrist.disconnect()
         cv2.destroyAllWindows()
 
@@ -413,21 +413,21 @@ def solve(board, kin):
     T_wrist_board = [T_wrist_board[i] for i in keep]
     errors = hand_eye_errors(T_base_tool, T_wrist_board, T_base_board, T_tool_wrist, board.corner_points)
 
-    # Scene camera: board pose at the start, and check it hadn't moved by the end.
-    K_ext, dist_ext, _ = lens_from_json(load_json(CALIB_DIR / "scene_lens.json"))
+    # External camera: board pose at the start, and check it hadn't moved by the end.
+    K_ext, dist_ext, _ = lens_from_json(load_json(CALIB_DIR / "external_lens.json"))
     poses = []
-    for name in ("scene_start.png", "scene_end.png"):
+    for name in ("external_start.png", "external_end.png"):
         corners, ids = board.detect(cv2.imread(str(VIEWS_DIR / name)))
         if ids is None:
             raise RuntimeError(f"Board not visible in {name}.")
         poses.append(board.pose(corners, ids, K_ext, dist_ext))
-    (T_scene_board, scene_rms), (T_scene_board_end, _) = poses
+    (T_external_board, external_rms), (T_external_board_end, _) = poses
     board_shift = np.linalg.norm(
-        transform_points(T_scene_board_end, board.corner_points)
-        - transform_points(T_scene_board, board.corner_points), axis=1).max()
+        transform_points(T_external_board_end, board.corner_points)
+        - transform_points(T_external_board, board.corner_points), axis=1).max()
     if board_shift * 1000 > BOARD_MOVED_MM:
         raise RuntimeError(f"The board moved {board_shift * 1000:.1f} mm during the run; rerun the capture.")
-    T_base_scene = T_base_board @ invert(T_scene_board)
+    T_base_external = T_base_board @ invert(T_external_board)
 
     # The board lies on the table: the table is the board plane moved down by its thickness. It
     # is kept as a plane (n . p + d = 0, n up) because the base frame can be tilted to the table.
@@ -449,14 +449,14 @@ def solve(board, kin):
         "tool_link": TOOL_LINK,
         # Calibrated offsets (config.json's plus the fitted corrections); later steps use these.
         "joint_offsets_deg": {joint: float(value) for joint, value in zip(ARM_JOINTS, offsets, strict=True)},
-        "T_base_scene": T_base_scene.tolist(),
+        "T_base_external": T_base_external.tolist(),
         "T_tool_wrist": T_tool_wrist.tolist(),
         "T_base_board": T_base_board.tolist(),
         "table_plane": [*normal.tolist(), float(d)],  # [nx, ny, nz, d]: n . p + d = 0 on the table
         "views_used": len(T_base_tool),
         "wrist_reprojection_px": {"mean": float(view_rms.mean()), "max": float(view_rms.max())},
         "hand_eye_error_mm": {"mean": float(errors.mean() * 1000), "max": float(errors.max() * 1000)},
-        "scene_reprojection_px": scene_rms,
+        "external_reprojection_px": external_rms,
     })
 
     print(f"Wrist lens: {len(detections)} views, RMS {lens_rms:.3f} px")
@@ -464,8 +464,8 @@ def solve(board, kin):
           f"board consistency mean {errors.mean() * 1000:.1f} mm, max {errors.max() * 1000:.1f} mm")
     print("Joints:     fitted offset corrections (deg) "
           + ", ".join(f"{ARM_JOINTS[j]} {np.degrees(fitted[j]):+.1f}" for j in FIT_JOINTS))
-    print(f"Scene:   reprojection {scene_rms:.2f} px; camera at "
-          f"{np.round(T_base_scene[:3, 3] * 100, 1)} cm in the base frame")
+    print(f"External:   reprojection {external_rms:.2f} px; camera at "
+          f"{np.round(T_base_external[:3, 3] * 100, 1)} cm in the base frame")
     print(f"Table:      z = {table_z_at_base * 1000:+.1f} mm under the base origin, tilted {table_tilt:.1f} deg to the "
           f"base (the base's underside is at {BASE_BOTTOM_Z_M * 1000:.1f} mm: about equal if it stands on this table)")
     print(f"Saved {CALIB_DIR / 'wrist_lens.json'} and {CALIB_DIR / 'extrinsics.json'}")
