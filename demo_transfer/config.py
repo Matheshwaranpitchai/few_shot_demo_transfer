@@ -13,7 +13,7 @@ defaults on first use so the user only has to edit ports and camera indices.
 #   - Reads config.json (writes it with DEFAULTS first if missing) and merges in the defaults.
 #   - Called by: every script's main (calibrate_lens, calibrate_robot, ...).
 # add_camera_args(parser)
-#   - Adds --scene N, --wrist N, --scene-rotate DEG, --wrist-rotate DEG.
+#   - Adds --external N, --wrist N, --external-rotate DEG, --wrist-rotate DEG.
 #   - Called by: every command's main.
 # apply_camera_args(settings, args) -> settings
 #   - Puts those options into the settings and prints the cameras in use.
@@ -31,7 +31,7 @@ defaults on first use so the user only has to edit ports and camera indices.
 # - Where things are saved: folder and file names (CONFIG_PATH, CALIB_DIR).
 # - DEFAULTS: every setting with its default value, written to config.json on first run.
 # - load_config: reads config.json and fills in any setting missing from it with its default.
-# - Camera command-line options (--scene, --wrist, ...) that override config.json for one run.
+# - Camera command-line options (--external, --wrist, ...) that override config.json for one run.
 # - load_json / save_json: read and write JSON files (JSON = a text format for nested
 #   dictionaries and lists, readable in any editor).
 #
@@ -82,7 +82,7 @@ DEFAULTS = {
         # mounted upside down. Lenses are calibrated on the turned image, so changing it needs a recalibration.
         # index: the camera's number in the OS (0 = the first USB camera found, 1 = the next, ...).
         # width/height/fps: the picture size and frame rate asked of the camera.
-        "scene": {"index": 0, "width": 1280, "height": 720, "fps": 30, "rotation": 0},
+        "external": {"index": 0, "width": 1280, "height": 720, "fps": 30, "rotation": 0},
         "wrist": {"index": 1, "width": 1280, "height": 720, "fps": 30, "rotation": 0},
     },
     # Print docs/charuco_board_A4.pdf at 100% scale (no "fit to page") and measure one square: these defaults
@@ -141,13 +141,13 @@ ROTATIONS = (0, 90, 180, 270)
 
 
 def add_camera_args(parser):
-    """--scene N / --wrist N: camera indices for this run, overriding config.json (Windows
+    """--external N / --wrist N: camera indices for this run, overriding config.json (Windows
     numbers USB cameras in the order it finds them, so replugging or rebooting can swap them).
-    --scene-rotate / --wrist-rotate DEG: turn that camera's image clockwise."""
+    --external-rotate / --wrist-rotate DEG: turn that camera's image clockwise."""
     # `parser` is an argparse.ArgumentParser: Python's standard tool for command-line options.
     # Each script (calibrate_lens, calibrate_robot, ...) makes one and passes it here to add these 4 options.
-    for name in ("scene", "wrist"):
-        # f"--{name}" becomes "--scene", then "--wrist". type=int: the text after it is turned
+    for name in ("external", "wrist"):
+        # f"--{name}" becomes "--external", then "--wrist". type=int: the text after it is turned
         # into a whole number (and rejected if it isn't one). metavar="N": shown as "--wrist N" in --help.
         parser.add_argument(f"--{name}", type=int, metavar="N",
                             help=f"{name} camera index (default: config.json's)")
@@ -163,13 +163,13 @@ def apply_camera_args(settings, args):
     # `args` is what parser.parse_args() returned: an object with one attribute per option.
     # argparse turns "--wrist-rotate" into the attribute name wrist_rotate (- becomes _).
     # Options not given on the command line are None.
-    for name in ("scene", "wrist"):
+    for name in ("external", "wrist"):
         # getattr(args, "wrist") is the same as args.wrist, but with the name in a variable.
         if getattr(args, name) is not None:
             settings["cameras"][name]["index"] = getattr(args, name)
         if getattr(args, f"{name}_rotate") is not None:
             settings["cameras"][name]["rotation"] = getattr(args, f"{name}_rotate")
-    # Prints e.g. "Cameras: scene 0, wrist 1 (turned 180 deg)".
+    # Prints e.g. "Cameras: external 0, wrist 1 (turned 180 deg)".
     # ", ".join(list of texts) joins them with ", " between. Inside, one text is made per camera;
     # the (... if camera['rotation'] else "") part adds the "turned" note only when rotation isn't 0
     # (0 counts as False in Python).
