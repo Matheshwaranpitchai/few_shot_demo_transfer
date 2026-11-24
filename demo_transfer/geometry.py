@@ -26,7 +26,7 @@ so `T_a_c = T_a_b @ T_b_c`. Units are metres and radians.
 
 # What a "frame" is: a coordinate system, i.e. an origin plus three axes (x, y, z). The package
 # has several: the robot base, the tool between the gripper fingertips, the wrist camera, the
-# scene camera, the ChArUco board, each object. The same physical point has different
+# external camera, the ChArUco board, each object. The same physical point has different
 # coordinates in each of them.
 #
 # What a 4x4 transform is: one matrix that holds where frame b sits inside frame a.

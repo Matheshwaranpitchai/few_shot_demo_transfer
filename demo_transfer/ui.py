@@ -26,7 +26,7 @@ Conventions for every calibration screen:
 #   - Called by: compose (here).
 # compose(panels, lines, labels) -> image
 #   - side_by_side + a black strip with status lines below.
-#   - Called by: calibrate_robot, record (scene + wrist panels).
+#   - Called by: calibrate_robot, record (external + wrist panels).
 # show(window, image) -> key code or -1
 #   - Shows the image in a window and reads a key (waitKeyEx). Must run every frame.
 #   - Called by: calibrate_lens.run, calibrate_robot, record.
@@ -77,7 +77,7 @@ KEY_DELETE = 0x2E0000  # cv2.waitKeyEx code on Windows
 
 def open_camera(settings, name):
     """Open a camera through LeRobot; frames are read from a background thread, as BGR.
-    Sets `camera.label` ("scene, camera 1"), shown on its panel so a swapped index is easy to spot."""
+    Sets `camera.label` ("external, camera 1"), shown on its panel so a swapped index is easy to spot."""
     # Imports inside the function:
     # - LeRobot is slow to import, so only commands that open a camera pay for it.
     # What LeRobot's OpenCVCamera adds to plain cv2.VideoCapture:
@@ -104,7 +104,7 @@ def open_camera(settings, name):
         rotation=Cv2Rotation(-90 if settings["rotation"] == 270 else settings["rotation"]),
     ))
     camera.connect()
-    # - A text label like "scene, camera 0".
+    # - A text label like "external, camera 0".
     # - ", turned 180" is added only if rotation isn't 0.
     camera.label = f"{name}, camera {settings['index']}" + (
         f", turned {settings['rotation']}" if settings["rotation"] else "")

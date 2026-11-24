@@ -14,7 +14,7 @@
 #     view of the hand-eye calibration). Calls: geometry.from_rvec.
 # Board.calibrate_lens(views, image_size) -> K (3, 3), dist (5,), rms px
 #   - Fits the lens from many (corners, ids) views (cv2.calibrateCamera).
-#   - Called by: calibrate_lens.run (scene camera), calibrate_robot (wrist camera).
+#   - Called by: calibrate_lens.run (external camera), calibrate_robot (wrist camera).
 # lens_to_json(K, dist, rms, image_size, views, rotation) -> dict
 #   - Lens result -> JSON-ready dict for calibration/<camera>_lens.json.
 #   - Called by: calibrate_lens.run, calibrate_robot. Saved with config.save_json.
@@ -156,7 +156,7 @@ class Board:
         # always the seen corners, never IPPE's pose (which is only the start; LM needs a start
         # near the answer because it only finds the nearest best fit). Individual corners may land
         # slightly worse; the total gets better.
-        # Measured on the 28 calibration/scene_lens_images views: RMS 0.335 -> 0.292 px on average;
+        # Measured on the 28 calibration/external_lens_images views: RMS 0.335 -> 0.292 px on average;
         # the pose moved 1.1 mm / 0.44 deg on average but up to 7 mm / 2.5 deg on one view (a flat
         # board seen far away or at an angle pins down its distance and tilt only weakly, so a small
         # pixel gain can move the pose a lot). Costs about a millisecond, so it is always done.

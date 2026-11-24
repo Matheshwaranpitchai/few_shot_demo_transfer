@@ -35,7 +35,7 @@ The object the Picked Object is put on or into in a Step. A Step without one is 
 _Avoid_: Goal, destination, container
 
 **Empty Scene**:
-A Scene Camera image of the workspace with no objects on it, used to find the objects by difference.
+An External Camera image of the workspace with no objects on it, used to find the objects by difference.
 _Avoid_: Background, empty frame, clean plate
 
 **Scan Zone**:
@@ -43,7 +43,7 @@ The circle around the robot base that the arm sweeps during the height scan; obj
 _Avoid_: Keep-out zone, danger zone
 
 **Reference View**:
-A stored picture of an object, from the Scene Camera or the Wrist Camera, taken during Teaching and used to recognise that object later.
+A stored picture of an object, from the External Camera or the Wrist Camera, taken during Teaching and used to recognise that object later.
 _Avoid_: Template, snapshot, exemplar
 
 ### Execution
@@ -61,7 +61,7 @@ One of the few Object-Relative Waypoints kept from each Step of a Demonstration:
 _Avoid_: Keyframe, milestone
 
 **Rest Pose**:
-The arm pose clear of the Scene Camera's view that the arm starts from and returns to.
+The arm pose clear of the External Camera's view that the arm starts from and returns to.
 _Avoid_: Home, idle pose
 
 **Pick Miss**:
@@ -70,9 +70,9 @@ _Avoid_: Grasp miss, failed grasp
 
 ### Hardware
 
-**Scene Camera**:
-The fixed external RGB camera viewing the workspace.
-_Avoid_: Top camera, external camera, overhead camera
+**External Camera**:
+The fixed RGB camera viewing the workspace from outside the arm.
+_Avoid_: Scene camera, third-person camera, top camera, overhead camera
 
 **Wrist Camera**:
 The RGB camera mounted on the arm near the gripper.
