@@ -1,7 +1,8 @@
 """Find objects by comparing an External Camera image with the Empty Scene (DESIGN: Teaching step 3).
 
 detect_objects(empty, scene, to_table) -> [{"contour", "centroid", "area"}], largest first.
-table_projector(lens, extrinsics) -> to_table: pixels (N, 2) -> points on the table (N, 3), base frame, metres.
+table_projector(lens, extrinsics) -> to_table(pixels (N, 2), height=0) -> points (N, 3) on the table plane raised
+  by `height` m, base frame, metres.
 """
 
 import cv2
@@ -47,11 +48,11 @@ def table_projector(lens, extrinsics):
     T = np.array(extrinsics["T_base_external"])
     n, d = np.array(extrinsics["table_plane"][:3]), extrinsics["table_plane"][3]
 
-    def to_table(pixels):
+    def to_table(pixels, height=0.0):
         rays = cv2.undistortPoints(np.asarray(pixels, np.float64).reshape(-1, 1, 2), K, dist).reshape(-1, 2)
         rays = T[:3, :3] @ np.column_stack([rays, np.ones(len(rays))]).T  # (3, N) in the base frame
         origin = T[:3, 3]
-        s = -(n @ origin + d) / (n @ rays)  # n . (origin + s * ray) + d = 0
+        s = -(n @ origin + d - height) / (n @ rays)  # n . (origin + s * ray) + d = height
         return (origin[:, None] + rays * s).T
 
     return to_table

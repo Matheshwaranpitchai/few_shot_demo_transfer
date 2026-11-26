@@ -50,6 +50,7 @@ def test_out_of_reach_objects_are_dropped_with_a_table_projection():
     to_table = table_projector((K, np.zeros(5), (W, H)), {"T_base_external": T.tolist(), "table_plane": [0, 0, 1, 0]})
     assert np.allclose(to_table(np.array([[W / 2, H / 2]])), [[0, 0, 0]], atol=1e-9)
     assert np.allclose(to_table(np.array([[W / 2 + 50, H / 2]]))[0, :2], [0.06, 0], atol=1e-9)  # 50 px = 6 cm
+    assert np.allclose(to_table(np.array([[W / 2 + 50, H / 2]]), height=0.3), [[0.03, 0, 0.3]], atol=1e-9)
 
     empty = table()
     scene = table()
