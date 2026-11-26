@@ -1,7 +1,8 @@
 """Find objects by comparing an External Camera image with the Empty Scene (DESIGN: Teaching step 3).
 
 detect_objects(empty, scene, to_table) -> [{"contour", "centroid", "area"}], largest first.
-table_projector(lens, extrinsics) -> to_table(pixels (N, 2), height=0) -> points (N, 3) on the table plane raised
+table_projector(lens, extrinsics) / camera_projector(lens, T_base_camera, plane)
+  -> to_table(pixels (N, 2), height=0) -> points (N, 3) on the table plane raised
   by `height` m, base frame, metres.
 """
 
@@ -44,9 +45,14 @@ def detect_objects(empty, scene, to_table=None, max_reach_m=MAX_REACH_M, thresho
 
 def table_projector(lens, extrinsics):
     """Cast External Camera pixels onto the calibrated table plane. lens = (K, dist, size) from lens_from_json."""
+    return camera_projector(lens, np.array(extrinsics["T_base_external"]), extrinsics["table_plane"])
+
+
+def camera_projector(lens, T_base_camera, plane):
+    """Cast a camera's pixels onto the table plane (raised by `height`), for any camera pose."""
     K, dist, _ = lens
-    T = np.array(extrinsics["T_base_external"])
-    n, d = np.array(extrinsics["table_plane"][:3]), extrinsics["table_plane"][3]
+    T = np.asarray(T_base_camera)
+    n, d = np.array(plane[:3]), plane[3]
 
     def to_table(pixels, height=0.0):
         rays = cv2.undistortPoints(np.asarray(pixels, np.float64).reshape(-1, 1, 2), K, dist).reshape(-1, 2)

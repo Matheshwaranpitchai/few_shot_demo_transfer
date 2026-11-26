@@ -78,13 +78,6 @@ def draw(image, objects, zone=None, highlight=None):
 
 
 # ----------------------------------------------------------------------------- screens
-def take_empty_scene(app):
-    while app.live([("Arm at Rest Pose, table EMPTY. Enter: take the Empty Scene | Esc: quit", ui.YELLOW)]) \
-            != ui.KEY_ENTER:
-        pass
-    return app.external.async_read()
-
-
 def find_objects(app, empty, zone, radius):
     """Live detection while the user places objects. A + drag adds a missed object. Returns (scene, objects)."""
     added, box = [], {"armed": False, "start": None, "end": None}
@@ -294,7 +287,7 @@ def main():
     app = App(settings, leader=True)
     embedder = app.pool.submit(Embedder)  # ~8 s, while the user sets up the scene
     try:
-        empty = take_empty_scene(app)
+        empty = app.take_empty_scene()
         radius = scan_zone_radius(app.kin, app.rest)
         zone = zone_pixels(app, radius)
         heights, wrist_views = {}, {}

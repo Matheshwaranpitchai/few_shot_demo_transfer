@@ -3,10 +3,12 @@
 App(settings, leader=False)
   .kin, .T_tool_wrist, .plane, .to_table, .wrist_lens (K, dist, size)   from calibration/
   .follower, .leader, .external, .wrist, .rest (the pose the arm started in: the Rest Pose)
+  .take_empty_scene() -> image         Enter takes it, with the arm at Rest Pose
+  .sleep(seconds)
   .show(image, lines) -> key           one picture plus status lines; Esc raises Cancelled
   .live(lines, wrist=False) -> key     the live External Camera (and Wrist Camera) view
   .wait(future, lines)                 keep the window alive until slow work (DINOv2, IK) is done
-  .move(target, lines)                 smooth joint move that keeps the window alive
+  .move(target, lines, check=None)     smooth joint move that keeps the window alive; check() runs every tick
   .stop_and_hold()                     after Esc: hold the arm where it is until Enter, then go to rest
   .close()                             back to rest if needed, then everything off
 """
@@ -55,6 +57,15 @@ class App:
         self.rest = self.follower.read()
         self.moved = False
 
+    def take_empty_scene(self):
+        lines = [("Arm at Rest Pose, table EMPTY. Enter: take the Empty Scene | Esc: quit", ui.YELLOW)]
+        while self.live(lines) != ui.KEY_ENTER:
+            pass
+        return self.external.async_read()
+
+    def sleep(self, seconds):
+        time.sleep(seconds)
+
     def show(self, image, lines):
         footer = np.zeros((26 * len(lines) + 12, image.shape[1], 3), np.uint8)
         ui.draw_text(footer, lines, scale=0.6)
@@ -77,11 +88,13 @@ class App:
             self.live(lines, wrist)
         return future.result()
 
-    def move(self, target, lines):
+    def move(self, target, lines, check=None):
         self.moved = True
 
         def tick(seconds):
             self.live(lines, wrist=True)
+            if check:
+                check()  # may raise, e.g. a drop while carrying
             time.sleep(seconds)
 
         move_to(self.follower, {j: target[j] for j in target if j in ARM_JOINTS or j == "gripper"}, sleep=tick)
