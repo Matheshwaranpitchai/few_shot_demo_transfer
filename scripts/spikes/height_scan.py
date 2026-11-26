@@ -14,7 +14,6 @@ Needs: calibration/external_lens.json, wrist_lens.json, extrinsics.json. Runs go
 """
 
 import argparse
-import itertools
 import sys
 import time
 from pathlib import Path
@@ -38,17 +37,12 @@ from demo_transfer.config import (  # noqa: E402
 from demo_transfer.detect import detect_objects, table_projector  # noqa: E402
 from demo_transfer.kinematics import Kinematics  # noqa: E402
 from demo_transfer.motion import move_to  # noqa: E402
-from demo_transfer.robot import ARM_JOINTS, Follower  # noqa: E402
-from demo_transfer.stereo import object_height, triangulate  # noqa: E402
+from demo_transfer.robot import Follower  # noqa: E402
+from demo_transfer.scan import AIM_HEIGHT_M, PAN_OFFSETS_DEG, measure_height, plan_views, wait_still  # noqa: E402
 
 OUT = Path("spike_runs/height")
-PAN_OFFSETS_DEG = (-8, -4, 0, 4, 8)  # ~1.4 cm of baseline per 4 deg at 20 cm from the base
-AIM_HEIGHT_M = 0.03  # aim at this height above the object's centre
-SETTLE_MIN_S, SETTLE_MAX_S = 0.3, 3.0
-STILL_GREY, STILL_FRAMES = 1.5, 3  # mean grey change (0-255) between frames below this, this many frames in a row
 WINDOW = "Height scan spike"
 KEY_SPACE = 32
-PAN, FLEX = ARM_JOINTS.index("shoulder_pan"), ARM_JOINTS.index("wrist_flex")
 
 
 class Cancelled(Exception):
@@ -58,34 +52,6 @@ class Cancelled(Exception):
 def next_run_dir():
     taken = [int(p.name.split("_")[1]) for p in OUT.glob("run_*") if p.name.split("_")[1].isdigit()]
     return OUT / f"run_{max(taken, default=-1) + 1:02d}"
-
-
-def limits_deg(kin, joint):
-    """A joint's limits in LeRobot degrees (kin.lower/upper are URDF radians with the offsets applied)."""
-    return np.degrees([kin.lower[joint], kin.upper[joint]]) - np.degrees(kin.offsets[joint])
-
-
-def off_axis_deg(kin, T_tool_wrist, q, target):
-    T = kin.fk(q) @ T_tool_wrist
-    ray = target - T[:3, 3]
-    return float(np.degrees(np.arccos(np.clip(T[:3, 2] @ ray / np.linalg.norm(ray), -1, 1))))
-
-
-def aim(kin, T_tool_wrist, rest, target):
-    """Views of `target`: [(pose, off-axis deg)], one per PAN_OFFSETS_DEG. Only pan and wrist flex differ from rest."""
-    def cost(pan, flex):
-        return off_axis_deg(kin, T_tool_wrist, {**rest, "shoulder_pan": pan, "wrist_flex": flex}, target)
-
-    (pan_lo, pan_hi), (flex_lo, flex_hi) = limits_deg(kin, PAN), limits_deg(kin, FLEX)
-    flexes = np.arange(flex_lo, flex_hi, 2.0)
-    _, pan0, flex0 = min((cost(p, f), p, f) for p in np.arange(pan_lo, pan_hi, 2.0) for f in flexes)
-    views = []
-    for offset in PAN_OFFSETS_DEG:
-        pan = float(np.clip(pan0 + offset, pan_lo, pan_hi))
-        fine = np.clip(np.arange(flex0 - 10, flex0 + 10, 0.25), flex_lo, flex_hi)
-        error, flex = min((cost(pan, f), f) for f in fine)
-        views.append(({**rest, "shoulder_pan": pan, "wrist_flex": float(flex)}, error))
-    return views
 
 
 def capture(settings, folder):
@@ -142,23 +108,15 @@ def capture(settings, folder):
         records = []
         for i, o in enumerate(objects):
             views = []
-            for j, (pose, error) in enumerate(aim(kin, T_tool_wrist, rest, o["centre"] + [0, 0, AIM_HEIGHT_M])):
+            for j, (pose, error) in enumerate(plan_views(kin, T_tool_wrist, rest, o["centre"] + [0, 0, AIM_HEIGHT_M])):
                 label = f"Object {i + 1}/{len(objects)}, view {j + 1}/{len(PAN_OFFSETS_DEG)}"
                 go({"shoulder_pan": pose["shoulder_pan"], "wrist_flex": pose["wrist_flex"]}, f"{label}: moving")
-                start, previous, still = time.monotonic(), None, 0
-                while True:
-                    frame = wrist.async_read()
-                    grey = cv2.cvtColor(cv2.resize(frame, (160, 90)), cv2.COLOR_BGR2GRAY).astype(np.float32)
-                    if previous is not None:
-                        still = still + 1 if np.abs(grey - previous).mean() < STILL_GREY else 0
-                    previous, elapsed = grey, time.monotonic() - start
-                    screen([(f"{label}: settling {elapsed:.1f} s", ui.WHITE)], wrist_frame=frame)
-                    if (elapsed >= SETTLE_MIN_S and still >= STILL_FRAMES) or elapsed >= SETTLE_MAX_S:
-                        break
+                frame, elapsed, settled = wait_still(wrist.async_read, lambda f, s, label=label: screen(
+                    [(f"{label}: settling {s:.1f} s", ui.WHITE)], wrist_frame=f))
                 name = f"object_{i}_view_{j}.png"
                 cv2.imwrite(str(folder / name), frame)
                 views.append({"image": name, "q_deg": follower.read(), "aim_off_axis_deg": error,
-                              "settle_s": elapsed, "settled": still >= STILL_FRAMES})
+                              "settle_s": elapsed, "settled": settled})
             records.append({"centre": o["centre"].tolist(), "footprint": o["footprint"].tolist(), "views": views})
         go(rest, "Returning to rest")
         moved = False
@@ -192,13 +150,10 @@ def analyse(folder):
     for i, o in enumerate(scan["objects"]):
         images = [cv2.imread(str(folder / v["image"])) for v in o["views"]]
         poses = [kin.fk(v["q_deg"]) @ T_tool_wrist for v in o["views"]]
-        pairs = sorted(itertools.combinations(range(len(poses)), 2),
-                       key=lambda p: -np.linalg.norm(poses[p[0]][:3, 3] - poses[p[1]][:3, 3]))
-        heights = [object_height(triangulate(images[a], images[b], poses[a], poses[b], K, dist),
-                                 np.array(o["footprint"]), plane) for a, b in pairs]
+        _, heights = measure_height(images, poses, o["footprint"], plane, K, dist)
         found = [h * 1000 for h in heights if h is not None]
         settle = [v["settle_s"] for v in o["views"]]
-        print(f"\nObject {i + 1}: true {o['true_mm']} mm, {len(found)}/{len(pairs)} pairs gave a height, "
+        print(f"\nObject {i + 1}: true {o['true_mm']} mm, {len(found)}/{len(heights)} pairs gave a height, "
               f"aim off-axis max {max(v['aim_off_axis_deg'] for v in o['views']):.1f} deg")
         print(f"  settle s: {', '.join(f'{s:.2f}' for s in settle)}"
               f"{'' if all(v['settled'] for v in o['views']) else ' (some hit SETTLE_MAX_S)'}")
