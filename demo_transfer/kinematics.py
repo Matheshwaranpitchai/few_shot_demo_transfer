@@ -106,8 +106,9 @@ class Kinematics:
         """Tool pose for LeRobot joint angles (degrees; extra keys such as gripper are ignored)."""
         return self._frames(self._urdf_rad(q))[0]
 
-    def ik(self, target: np.ndarray, seed: dict[str, float], iterations: int = 50):
-        """Damped least squares from `seed`. Position must be met; orientation is best effort.
+    def ik(self, target: np.ndarray, seed: dict[str, float], iterations: int = 50, rot_weight: float = ROT_WEIGHT_M):
+        """Damped least squares from `seed`. Position must be met; orientation is best effort, weighted by
+        `rot_weight` (m per rad; smaller lets orientation give way sooner).
 
         Returns (joint angles in LeRobot degrees, position error m, orientation error deg, reachable).
         """
@@ -115,10 +116,10 @@ class Kinematics:
         lo, hi = self.limits[:, 0], self.limits[:, 1]
         for _ in range(iterations):
             t, axes = self._frames(q)
-            e = np.concatenate([target[:3, 3] - t[:3, 3], ROT_WEIGHT_M * _rotvec(target[:3, :3] @ t[:3, :3].T)])
+            e = np.concatenate([target[:3, 3] - t[:3, 3], rot_weight * _rotvec(target[:3, :3] @ t[:3, :3].T)])
             if np.linalg.norm(e[:3]) < 1e-5 and np.linalg.norm(e[3:]) < 1e-5:
                 break
-            jac = np.array([np.concatenate([np.cross(a, t[:3, 3] - p), ROT_WEIGHT_M * a]) for a, p in axes]).T
+            jac = np.array([np.concatenate([np.cross(a, t[:3, 3] - p), rot_weight * a]) for a, p in axes]).T
             # Damping and a 0.2 rad step cap keep it from flying into the joint limits near singular (stretched) poses
             dq = jac.T @ np.linalg.solve(jac @ jac.T + 1e-4 * np.eye(6), e)
             q = np.clip(q + dq * min(1.0, 0.2 / np.abs(dq).max()), lo, hi)

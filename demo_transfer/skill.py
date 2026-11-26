@@ -13,7 +13,7 @@ demonstrations: [{"number": int, "steps": [step, ...]}], where a step is
    "key_poses": {"pre_pick": 4x4, "pick": 4x4, "lift": 4x4},   gripper poses relative to the Picked Object
    "T_target_object": 4x4,           where the Picked Object ended up, relative to the Place Target
    "T_gripper_object": 4x4,          object-in-gripper offset at the close
-   "gripper_closed": float, "wrist_view": image path}
+   "gripper_closed": float, "gripper_open": float (at pre-pick), "wrist_view": image path}
 Keys starting with "T_" (and every key_poses entry) load as numpy arrays.
 """
 
