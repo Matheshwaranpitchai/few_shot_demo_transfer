@@ -5,7 +5,8 @@ skills/<name>/
   calibration/               the calibration it was taught with, copied in so a later recalibration can't break it
   images/                    Reference Views and wrist frames, referenced from skill.json by relative path
 
-objects:        {name: {"height_m": float | None, "views": [image paths]}}
+objects:        {name: {"height_m": float | None, "views": [image paths], "outline": [[x, y], ...]}}
+                (outline: the footprint in the object frame, metres, from analyse.object_pose)
 demonstrations: [{"number": int, "steps": [step, ...]}], where a step is
   {"picked": name, "target": name,
    "T_base_object": 4x4,             Picked Object's pose on the table when picked
