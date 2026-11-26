@@ -19,7 +19,7 @@ def _held(t, follower, leader, load):
     held = np.zeros(len(t), bool)
     start = 0
     for i in range(len(t)):
-        while t[i] - t[start + 1] >= STILL_S:  # keep the window at least STILL_S long, whatever the timestamp jitter
+        while start < i and t[i] - t[start + 1] >= STILL_S:  # window at least STILL_S long, despite jitter
             start += 1
         window = follower[start:i + 1]
         still = t[i] - t[start] >= STILL_S * 0.9 and window.max() - window.min() < STILL_UNITS
