@@ -25,8 +25,8 @@ def difference(empty, scene):
     return np.sqrt(lightness ** 2 + d[..., 1] ** 2 + d[..., 2] ** 2)
 
 
-def detect_objects(empty, scene, to_table=None, max_reach_m=MAX_REACH_M):
-    mask = (difference(empty, scene) > THRESHOLD).astype(np.uint8)
+def detect_objects(empty, scene, to_table=None, max_reach_m=MAX_REACH_M, threshold=THRESHOLD):
+    mask = (difference(empty, scene) > threshold).astype(np.uint8)
     kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (MORPH, MORPH))
     mask = cv2.morphologyEx(cv2.morphologyEx(mask, cv2.MORPH_OPEN, kernel), cv2.MORPH_CLOSE, kernel)
     contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)

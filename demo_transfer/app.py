@@ -1,0 +1,117 @@
+"""What scripts/teach.py and scripts/run.py share: the hardware, the calibration and the one OpenCV window.
+
+App(settings, leader=False)
+  .kin, .T_tool_wrist, .plane, .to_table, .wrist_lens (K, dist, size)   from calibration/
+  .follower, .leader, .external, .wrist, .rest (the pose the arm started in: the Rest Pose)
+  .show(image, lines) -> key           one picture plus status lines; Esc raises Cancelled
+  .live(lines, wrist=False) -> key     the live External Camera (and Wrist Camera) view
+  .wait(future, lines)                 keep the window alive until slow work (DINOv2, IK) is done
+  .move(target, lines)                 smooth joint move that keeps the window alive
+  .stop_and_hold()                     after Esc: hold the arm where it is until Enter, then go to rest
+  .close()                             back to rest if needed, then everything off
+"""
+
+import time
+from concurrent.futures import ThreadPoolExecutor
+
+import cv2
+import numpy as np
+
+from demo_transfer import ui
+from demo_transfer.board import lens_from_json
+from demo_transfer.config import CALIB_DIR, check_rotation, load_json
+from demo_transfer.detect import table_projector
+from demo_transfer.kinematics import Kinematics
+from demo_transfer.motion import move_to
+from demo_transfer.robot import ARM_JOINTS, Follower, Leader
+
+WINDOW = "Few-shot demo transfer"
+
+
+class Cancelled(Exception):
+    pass
+
+
+class App:
+    def __init__(self, settings, leader=False):
+        lenses = {}
+        for name in ("external", "wrist"):
+            lenses[name] = load_json(CALIB_DIR / f"{name}_lens.json")
+            check_rotation(lenses[name], settings["cameras"][name], name)
+        self.extrinsics = load_json(CALIB_DIR / "extrinsics.json")
+        self.external_lens, self.wrist_lens = lens_from_json(lenses["external"]), lens_from_json(lenses["wrist"])
+        self.kin = Kinematics(self.extrinsics["joint_offsets_deg"])
+        self.T_tool_wrist = np.array(self.extrinsics["T_tool_wrist"])
+        self.T_base_external = np.array(self.extrinsics["T_base_external"])
+        self.plane = self.extrinsics["table_plane"]
+        self.to_table = table_projector(self.external_lens, self.extrinsics)
+        self.pool = ThreadPoolExecutor(1)
+
+        self.follower = Follower(settings["follower"]["port"], settings["follower"]["id"])
+        self.leader = Leader(settings["leader"]["port"], settings["leader"]["id"], settings["leader"]["type"]) \
+            if leader else None
+        self.external = ui.open_camera(settings["cameras"]["external"], "external")
+        self.wrist = ui.open_camera(settings["cameras"]["wrist"], "wrist")
+        self.rest = self.follower.read()
+        self.moved = False
+
+    def show(self, image, lines):
+        footer = np.zeros((26 * len(lines) + 12, image.shape[1], 3), np.uint8)
+        ui.draw_text(footer, lines, scale=0.6)
+        key = ui.show(WINDOW, np.vstack([image, footer]))
+        if key == ui.KEY_ESC:
+            raise Cancelled
+        return key
+
+    def live(self, lines, wrist=False):
+        if not wrist:
+            return self.show(self.external.read_latest(), lines)
+        key = ui.show(WINDOW, ui.compose([self.external.read_latest(), self.wrist.read_latest()], lines,
+                                         (self.external.label, self.wrist.label)))
+        if key == ui.KEY_ESC:
+            raise Cancelled
+        return key
+
+    def wait(self, future, lines, wrist=False):
+        while not future.done():
+            self.live(lines, wrist)
+        return future.result()
+
+    def move(self, target, lines):
+        self.moved = True
+
+        def tick(seconds):
+            self.live(lines, wrist=True)
+            time.sleep(seconds)
+
+        move_to(self.follower, {j: target[j] for j in target if j in ARM_JOINTS or j == "gripper"}, sleep=tick)
+
+    def to_rest(self):
+        self.move(self.rest, [("Returning to Rest Pose", ui.WHITE)])
+        self.moved = False
+
+    def stop_and_hold(self):
+        self.follower.command(self.follower.read())
+        while True:
+            key = ui.show(WINDOW, ui.compose([self.external.read_latest(), self.wrist.read_latest()],
+                                             [("Stopped (Esc): the arm holds its position", ui.RED),
+                                              ("Enter: return to Rest Pose and quit", ui.YELLOW)]))
+            if key == ui.KEY_ENTER:
+                break
+        try:
+            self.to_rest()
+        except Cancelled:
+            self.stop_and_hold()
+
+    def close(self):
+        try:
+            if self.moved:
+                move_to(self.follower, self.rest)
+        finally:
+            if self.leader:
+                self.leader.disconnect()
+            self.follower.disconnect()
+            self.external.disconnect()
+            self.wrist.disconnect()
+            self.pool.shutdown(wait=False, cancel_futures=True)
+            cv2.destroyAllWindows()
