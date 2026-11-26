@@ -98,6 +98,7 @@ def analyse(recording, objects, kin, plane):
             "T_target_object": invert(poses[target]) @ T_base_placed,
             "T_gripper_object": T_gripper_object,
             "gripper_closed": float(follower[pick, GRIPPER]),
+            "gripper_open": float(follower[pre, GRIPPER]),  # the opening on the way in, at pre-pick
             "pre_pick_index": pre,  # the caller stores the Wrist Camera frame at this sample as the wrist_view
         })
         # the placed object stays where it was released (no new detection between Steps)
