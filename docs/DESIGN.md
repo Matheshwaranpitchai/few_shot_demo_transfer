@@ -49,7 +49,8 @@ Every number below is a starting default kept in a config file.
    - Wrist stereo over the view pairs gives the height as their median. It is shown on screen, and E lets the user type it in cm (0–30).
    - The wrist views are kept as Reference Views.
 6. **Record the Demonstration** with leader-arm teleop.
-   - The leader is linked only for the Demonstration. When it starts, the follower glides smoothly to the leader's pose (no jump, no reference-pose step, no offset), then follows it live.
+   - When the leader connects, it is held in the follower's pose and its readings are shifted to equal the follower's (its own zero, e.g. the encoder leader's reference pose, doesn't matter).
+   - The leader is linked only for the Demonstration. Before it starts, the user lines the leader up with the follower (within 5°, gripper within 10); then the follower follows it live, with no jump and without moving on its own.
    - Enter starts and stops recording. Joints and both cameras are logged at about 30 Hz.
 7. **Split into Steps** at gripper events.
    - A hold starts when the gripper has been still for 0.2 s and is either blocked more than 2 units wider than the leader commands, or loaded above 100.

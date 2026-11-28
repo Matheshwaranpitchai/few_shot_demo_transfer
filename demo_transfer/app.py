@@ -2,7 +2,7 @@
 
 App(settings, leader=False)
   .kin, .T_tool_wrist, .plane, .to_table, .wrist_lens (K, dist, size)   from calibration/
-  .follower, .leader, .external, .wrist, .rest (the pose the arm started in: the Rest Pose)
+  .follower, .leader (LeaderAtFollower), .external, .wrist, .rest (the pose the arm started in: the Rest Pose)
   .take_empty_scene() -> image         Enter takes it, with the arm at Rest Pose
   .sleep(seconds)
   .show(image, lines) -> key           one picture plus status lines; Esc raises Cancelled
@@ -25,7 +25,7 @@ from demo_transfer.config import CALIB_DIR, check_rotation, load_json
 from demo_transfer.detect import table_projector
 from demo_transfer.kinematics import Kinematics
 from demo_transfer.motion import move_to
-from demo_transfer.robot import ARM_JOINTS, Follower, Leader
+from demo_transfer.robot import ARM_JOINTS, Follower, Leader, LeaderAtFollower
 
 WINDOW = "Few-shot demo transfer"
 
@@ -50,8 +50,12 @@ class App:
         self.pool = ThreadPoolExecutor(1)
 
         self.follower = Follower(settings["follower"]["port"], settings["follower"]["id"])
-        self.leader = Leader(settings["leader"]["port"], settings["leader"]["id"], settings["leader"]["type"]) \
-            if leader else None
+        self.leader = None
+        if leader:
+            print("Hold the leader arm in the same pose as the follower (if asked for a reference pose: this one), "
+                  "and keep it there until it is connected.")
+            plain = Leader(settings["leader"]["port"], settings["leader"]["id"], settings["leader"]["type"])
+            self.leader = LeaderAtFollower(plain, self.follower)
         self.external = ui.open_camera(settings["cameras"]["external"], "external")
         self.wrist = ui.open_camera(settings["cameras"]["wrist"], "wrist")
         self.rest = self.follower.read()

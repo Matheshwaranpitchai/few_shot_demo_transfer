@@ -17,7 +17,7 @@ from demo_transfer.robot import JOINTS, FakeFollower
 
 W, H, F = 640, 480, 500.0
 T_BASE_EXTERNAL = make_T(np.diag([1.0, -1.0, -1.0]), [0.2, 0.0, 0.6])  # 60 cm above the table, looking down
-REST = dict(zip(JOINTS, (0.0, -100.0, 90.0, 60.0, 0.0, 50.0), strict=True))
+REST = dict(zip(JOINTS, KEYS[0][0], strict=True))  # where the scripted leader starts: the line-up passes at once
 
 
 def pixel(x, y):

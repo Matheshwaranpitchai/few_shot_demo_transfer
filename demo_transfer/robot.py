@@ -7,6 +7,7 @@ A pose is a dict {joint name: value} over JOINTS.
 
 ARM_JOINTS = ("shoulder_pan", "shoulder_lift", "elbow_flex", "wrist_flex", "wrist_roll")
 JOINTS = ARM_JOINTS + ("gripper",)
+MATCH_DEG, MATCH_GRIPPER = 5.0, 10.0  # the leader must be this close to the follower before it takes over
 
 
 class Follower:
@@ -58,6 +59,31 @@ class Leader:
 
     def disconnect(self) -> None:
         self._leader.disconnect()
+
+
+class LeaderAtFollower:
+    """A leader whose readings are shifted so that, when this is made, it reads exactly what the follower reads.
+    Its own zero (e.g. the encoder leader's reference pose) then doesn't matter, only that it was held in the
+    follower's pose at that moment."""
+
+    def __init__(self, leader, follower):
+        self.leader = leader
+        now, start = leader.read(), follower.read()
+        self.offset = {joint: start[joint] - now[joint] for joint in JOINTS}
+
+    def read(self) -> dict[str, float]:
+        now = self.leader.read()
+        return {joint: now[joint] + self.offset[joint] for joint in JOINTS}
+
+    def disconnect(self) -> None:
+        self.leader.disconnect()
+
+
+def leader_gap(leader, follower):
+    """{joint: leader - follower} for the joints further apart than MATCH_DEG (MATCH_GRIPPER for the gripper):
+    empty once the leader matches the follower and can take over without a jump."""
+    gap = {joint: leader[joint] - follower[joint] for joint in JOINTS}
+    return {joint: d for joint, d in gap.items() if abs(d) > (MATCH_GRIPPER if joint == "gripper" else MATCH_DEG)}
 
 
 class FakeLeader:
