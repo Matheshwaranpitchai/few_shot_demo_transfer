@@ -2,7 +2,8 @@
 
     python scripts/run.py SKILL [--external N] [--wrist N] [--external-rotate DEG] [--wrist-rotate DEG]
 
-1. Empty Scene with the arm at Rest Pose, then place the objects. Enter: detect them (once, arm still).
+1. Place the objects (the arm at Rest Pose). Enter: DINOv2 finds the Skill's objects (once, arm still); no Empty
+   Scene is needed.
 2. Each Step: pick, carry, place. The next Step's IK runs in the background meanwhile.
 3. Pick Miss: lift 10 cm, open, find the object with the Wrist Camera (else the External Camera from the Rest
    Pose), retry. After 2 retries the user is asked.
@@ -23,9 +24,10 @@ from demo_transfer import ui  # noqa: E402
 from demo_transfer.analyse import _rz, table_z  # noqa: E402
 from demo_transfer.app import App, Cancelled  # noqa: E402
 from demo_transfer.config import add_camera_args, apply_camera_args, load_config  # noqa: E402
-from demo_transfer.detect import camera_projector, detect_objects  # noqa: E402
+from demo_transfer.detect import camera_projector, footprint  # noqa: E402
 from demo_transfer.geometry import make_T  # noqa: E402
-from demo_transfer.match import Embedder, crop, name_objects  # noqa: E402
+from demo_transfer.look import find_objects, references  # noqa: E402
+from demo_transfer.match import Embedder  # noqa: E402
 from demo_transfer.plan import TRANSIT_ROT_WEIGHT_M, fit_yaws, object_poses, plan_step  # noqa: E402
 from demo_transfer.relocate import locate, reference_patches  # noqa: E402
 from demo_transfer.scan import wait_still  # noqa: E402
@@ -48,31 +50,23 @@ class Stop(Exception):
 
 
 # ----------------------------------------------------------------------------- scene
-def detect(app, empty, skill, embedder, references):
-    """{name: [[T_base_object candidates] per copy]} for the Skill's objects; other objects are ignored."""
+def detect(app, skill, embedder, refs):
+    """{name: [[T_base_object candidates] per copy]} for the Skill's objects (look.py); other objects are ignored."""
     scene = app.external.async_read()
-    found = detect_objects(empty, scene, app.to_table)
-    embeddings = app.wait(app.pool.submit(embedder.embed, [crop(scene, o["contour"]) for o in found]),
-                          [("Recognising objects", ui.WHITE)])
+    found = app.wait(app.pool.submit(find_objects, scene, refs, embedder, app.to_table, app.external_lens,
+                                     app.T_base_external, app.plane), [("Finding the objects", ui.WHITE)])
     state = {}
-    for o, name in zip(found, name_objects(embeddings, references), strict=True):
-        if name is None:
-            continue
-        stored = skill["objects"][name]
-        footprint = app.to_table(o["contour"], (stored["height_m"] or 0.0) / 2)[:, :2]  # cast at half height
-        state.setdefault(name, []).append(object_poses(stored["outline"], footprint, app.plane))
+    for o in found:
+        stored = skill["objects"][o["name"]]
+        floor = footprint(o["outline"], app.to_table, stored["height_m"] or 0.0)
+        state.setdefault(o["name"], []).append(object_poses(stored["outline"], floor, app.plane))
     return state
 
 
-def place_objects(app, empty):
-    while True:
-        scene = app.external.read_latest()
-        shown = scene.copy()
-        for o in detect_objects(empty, scene, app.to_table):
-            cv2.drawContours(shown, [o["contour"]], -1, ui.GREEN, 2)
-        if app.show(shown, [("Place the objects. Enter: start (the arm stays still while they are found)",
-                             ui.YELLOW), ("Esc: quit", ui.WHITE)]) == ui.KEY_ENTER:
-            return
+def place_objects(app):
+    while app.live([("Place the objects. Enter: start (the arm stays still while they are found)", ui.YELLOW),
+                    ("Esc: quit", ui.WHITE)]) != ui.KEY_ENTER:
+        pass
 
 
 def plan(app, skill, k, state, seed):
@@ -163,9 +157,9 @@ def relocate(app, p, skill, embedder, wrist_refs):
 
 
 # ----------------------------------------------------------------------------- main
-def run(app, skill, empty, embedder, references):
+def run(app, skill, embedder, refs):
     sequence = skills.step_sequence(skill["demonstrations"][0])
-    state = detect(app, empty, skill, embedder, references)
+    state = detect(app, skill, embedder, refs)
     wrist_refs = {}
     p = app.wait(app.pool.submit(plan, app, skill, 0, state, app.rest), [("Planning Step 1", ui.WHITE)])
     for k in range(len(sequence)):
@@ -196,7 +190,7 @@ def run(app, skill, empty, embedder, references):
                         if key == KEY_Q:
                             raise Stop(f"{label}: stopped after repeated Pick Misses.") from None
                         retries = -1
-                    state = detect(app, empty, skill, embedder, references)  # External Camera, from Rest Pose
+                    state = detect(app, skill, embedder, refs)  # External Camera, from Rest Pose
                 retries += 1
                 p = app.wait(app.pool.submit(plan, app, skill, k, state, app.follower.read()),
                              [(f"{label}: planning again", ui.WHITE)])
@@ -220,26 +214,26 @@ def main():
     skill = {**skills.load(folder), "folder": folder}
     if not skill["demonstrations"]:
         raise SystemExit(f"Skill {args.skill!r} has no Demonstrations yet.")
+    if any(not o.get("looks") for o in skill["objects"].values()):
+        raise SystemExit(f"Skill {args.skill!r} was taught before run.py's DINO look: its objects have no masks. "
+                         "Teach it again (a new Skill name, or delete its folder first).")
 
     app = App(settings)
     embedder_future = app.pool.submit(Embedder)
     try:
-        empty = app.take_empty_scene()
         embedder = app.wait(embedder_future, [("Loading DINOv2", ui.WHITE)])
-        references = {name: app.wait(app.pool.submit(embedder.embed, [cv2.imread(str(folder / v))
-                                                                       for v in o["views"]]),
-                                     [("Loading the Skill", ui.WHITE)]) for name, o in skill["objects"].items()}
+        refs = app.wait(app.pool.submit(references, skill, folder, embedder), [("Loading the Skill", ui.WHITE)])
         while True:
-            place_objects(app, empty)
+            place_objects(app)
             try:
-                message, colour = run(app, skill, empty, embedder, references), ui.GREEN
+                message, colour = run(app, skill, embedder, refs), ui.GREEN
             except Stop as reason:
                 app.to_rest()
                 message, colour = str(reason), ui.RED
             print(message)
             key = None
             while key not in (ui.KEY_ENTER, KEY_Q):
-                key = app.live([(message, colour), ("Enter: run again (same Empty Scene) | Q: quit", ui.YELLOW)])
+                key = app.live([(message, colour), ("Enter: run again | Q: quit", ui.YELLOW)])
             if key == KEY_Q:
                 break
     except Cancelled:

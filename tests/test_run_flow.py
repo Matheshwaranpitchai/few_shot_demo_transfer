@@ -4,7 +4,9 @@ import importlib.util
 import sys
 from pathlib import Path
 
+import cv2
 import numpy as np
+import pytest
 from test_teach_flow import REST
 from test_teach_flow import test_teach_one_demonstration as teach_skill  # not collected again here
 
@@ -20,6 +22,14 @@ class ColourEmbedder:
         for i, img in enumerate(images):
             out[i, :3] = img.reshape(-1, 3).mean(axis=0) - 150
         return out / np.linalg.norm(out, axis=1, keepdims=True)
+
+    def grid(self, image, size=(644, 364)):
+        small = cv2.resize(image, size, interpolation=cv2.INTER_AREA).astype(float)
+        rows, columns = size[1] // 14, size[0] // 14
+        means = small[:rows * 14, :columns * 14].reshape(rows, 14, columns, 14, 3).mean(axis=(1, 3)) - 150
+        out = np.zeros((rows, columns, 384))
+        out[..., :3] = means
+        return out / np.linalg.norm(out, axis=-1, keepdims=True)
 
     def tokens(self, images, size):
         return np.ones((len(images), 1 + (size // 14) ** 2, 384)) / np.sqrt(384)  # nothing stands out
@@ -73,7 +83,7 @@ def test_run_picks_the_block_into_the_bowl(tmp_path, monkeypatch):
     messages, follower, calls = run_skill(tmp_path, monkeypatch, object_width=20.0)
     assert messages and "Done: 1 Step(s)." in messages[0], messages
     assert calls == {"detect": 1, "relocate": 0}
-    assert follower.read()["shoulder_pan"] == REST["shoulder_pan"]
+    assert follower.read()["shoulder_pan"] == pytest.approx(REST["shoulder_pan"])
 
 
 def test_repeated_pick_misses_ask_the_user_then_stop(tmp_path, monkeypatch):
@@ -81,4 +91,4 @@ def test_repeated_pick_misses_ask_the_user_then_stop(tmp_path, monkeypatch):
     assert messages and "stopped after repeated Pick Misses" in messages[0], messages
     # 2 retries: each looks with the Wrist Camera, finds nothing, falls back to the External Camera
     assert calls == {"detect": 3, "relocate": 2}
-    assert follower.read()["shoulder_pan"] == REST["shoulder_pan"]
+    assert follower.read()["shoulder_pan"] == pytest.approx(REST["shoulder_pan"])

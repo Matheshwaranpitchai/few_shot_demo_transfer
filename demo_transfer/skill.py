@@ -5,8 +5,12 @@ skills/<name>/
   calibration/               the calibration it was taught with, copied in so a later recalibration can't break it
   images/                    Reference Views and wrist frames, referenced from skill.json by relative path
 
-objects:        {name: {"height_m": float | None, "views": [image paths], "outline": [[x, y], ...]}}
-                (outline: the footprint in the object frame, metres, from analyse.object_pose)
+objects:        {name: {"height_m": float | None, "views": [image paths], "wrist_views": [image paths],
+                        "outline": [[x, y], ...], "looks": [{"scene": image path, "mask": image path}],
+                        "floor_mm2": [float]}}
+                (views: External Camera crops; outline: the footprint in the object frame, metres, from
+                analyse.object_pose; looks: the whole External Camera picture and the object's mask in it, one per
+                Demonstration, and floor_mm2 its footprint area then: run.py's DINO look needs both)
 demonstrations: [{"number": int, "steps": [step, ...]}], where a step is
   {"picked": name, "target": name,
    "T_base_object": 4x4,             Picked Object's pose on the table when picked

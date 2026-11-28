@@ -32,19 +32,13 @@ from demo_transfer import ui  # noqa: E402
 from demo_transfer.analyse import Rejected, analyse, object_pose  # noqa: E402
 from demo_transfer.app import WINDOW, App, Cancelled  # noqa: E402
 from demo_transfer.config import add_camera_args, apply_camera_args, load_config  # noqa: E402
-from demo_transfer.detect import detect_objects  # noqa: E402
+from demo_transfer.detect import detect_objects, footprint  # noqa: E402
 from demo_transfer.geometry import invert  # noqa: E402
 from demo_transfer.match import Embedder, crop, name_objects  # noqa: E402
 from demo_transfer.record import RATE_HZ, Recording, teleop_step  # noqa: E402
 from demo_transfer.robot import leader_gap  # noqa: E402
-from demo_transfer.scan import (  # noqa: E402
-    AIM_HEIGHT_M,
-    in_scan_zone,
-    measure_height,
-    plan_views,
-    scan_zone,
-    wait_still,
-)
+from demo_transfer.scan import in_scan_zone, measure, scan_zone, views_of, wait_still  # noqa: E402
+from demo_transfer.stereo import area  # noqa: E402
 
 BOX_THRESHOLD = 7  # inside a box drawn around a missed object the difference threshold is halved
 MAX_HEIGHT_CM = 30
@@ -190,28 +184,37 @@ def scan_heights(app, scene, objects, skill, heights, wrist_views):
         if o["name"] in measured:
             continue  # an identical copy: scanned once
         label = f"Height scan {n + 1}/{len(todo)}: {o['name']}"
-        views = app.wait(app.pool.submit(plan_views, app.kin, app.T_tool_wrist, app.rest,
-                                         o["centre"] + [0, 0, AIM_HEIGHT_M]), [(f"{label}: planning", ui.WHITE)])
-        images, poses = [], []
-        for pose, _ in views:
-            app.move(pose, [(f"{label}: moving", ui.WHITE)])
+        poses = app.wait(app.pool.submit(views_of, app.kin, app.T_tool_wrist, app.rest, o["centre"], app.plane[:3],
+                                         app.wrist_lens), [(f"{label}: planning", ui.WHITE)])
+        views = []
+        for pose in poses:
+            # wrist flex first, then pan: the gripper is lifted before it swings
+            app.move({"wrist_flex": pose["wrist_flex"]}, [(f"{label}: moving", ui.WHITE)])
+            app.move({"shoulder_pan": pose["shoulder_pan"]}, [(f"{label}: moving", ui.WHITE)])
             frame, _, _ = wait_still(app.wrist.async_read, lambda f, s, label=label: app.live(
                 [(f"{label}: settling", ui.WHITE)], wrist=True))
-            images.append(frame)
-            poses.append(app.kin.fk(app.follower.read()) @ app.T_tool_wrist)
-        K, dist, _ = app.wrist_lens
-        measured[o["name"]] = app.pool.submit(measure_height, images, poses, o["footprint_table"], app.plane, K, dist)
-        wrist_views[o["name"]] = images
+            views.append({"image": frame, "T": app.kin.fk(app.follower.read()) @ app.T_tool_wrist})
+        wrist_views[o["name"]] = [v["image"] for v in views]
+        if len(views) < 2:
+            measured[o["name"]] = None  # couldn't be looked at from here: typed below
+            continue
+        views[0]["area"] = area(o["contour"], app.to_table, app.wrist_lens, views[0]["T"])
+        obj = {"mask": mask_of(o["contour"], scene.shape), "floor": o["footprint_table"],
+               "external": app.external_lens, "T_base_external": app.T_base_external}
+        measured[o["name"]] = app.pool.submit(measure, views, app.wrist_lens, app.plane, obj)
     if todo:
         app.to_rest()
     for name, future in measured.items():
-        height, _ = app.wait(future, [(f"Measuring {name}", ui.WHITE)])
+        height, unsure, infos = app.wait(future, [(f"Measuring {name}", ui.WHITE)]) if future else (None, True, [])
+        print(f"{name}: height {height}, unsure {unsure}, pairs {infos}")
         image = draw(scene, objects, highlight=next(i for i, o in enumerate(objects) if o["name"] == name))  # noqa: B023
         if height is None:
-            heights[name] = type_height(app, image, f"No height found for {name}: type it")
+            problem = next((i["problem"] for i in infos if i.get("problem")), "not enough views")
+            heights[name] = type_height(app, image, f"No height for {name} ({problem}): type it")
             continue
         while True:
-            key = app.show(image, [(f"{name}: {height * 100:.1f} cm", ui.GREEN),
+            key = app.show(image, [(f"{name}: {height * 100:.1f} cm" + (" (unsure)" if unsure else ""),
+                                    ui.YELLOW if unsure else ui.GREEN),
                                    ("Enter: accept | E: type the height | Esc: quit", ui.WHITE)])
             if key == ui.KEY_ENTER:
                 heights[name] = height
@@ -219,6 +222,12 @@ def scan_heights(app, scene, objects, skill, heights, wrist_views):
             if key == KEY_E:
                 heights[name] = type_height(app, image, f"Height of {name}")
                 break
+
+
+def mask_of(contour, shape):
+    mask = np.zeros(shape[:2], np.uint8)
+    cv2.fillPoly(mask, [np.asarray(contour, np.int32).reshape(-1, 1, 2)], 255)
+    return mask
 
 
 def record(app, folder):
@@ -264,6 +273,7 @@ def save(name, folder, skill, plane, scene, objects, heights, wrist_views, steps
         folder, created = skills.create(name)
         skill.update(created)
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    scene_path = skills.save_image(folder, f"images/scene_{stamp}.png", scene)
     for i, o in enumerate(objects):
         entry = skill["objects"].setdefault(o["name"], {"height_m": None, "views": [], "wrist_views": [],
                                                         "outline": object_pose(o["footprint"], plane)[1]})
@@ -271,6 +281,11 @@ def save(name, folder, skill, plane, scene, objects, heights, wrist_views, steps
             entry["height_m"] = heights.get(o["name"])
         entry["views"].append(skills.save_image(folder, f"images/{o['name']}_external_{stamp}_{i}.png",
                                                 crop(scene, o["contour"])))
+        # for run.py's DINO look: the whole picture, the object's mask in it, and its footprint area
+        mask = skills.save_image(folder, f"images/{o['name']}_mask_{stamp}_{i}.png", mask_of(o["contour"], scene.shape))
+        entry.setdefault("looks", []).append({"scene": scene_path, "mask": mask})
+        entry.setdefault("floor_mm2", []).append(float(cv2.contourArea(
+            (np.asarray(o["footprint"]) * 1000).astype(np.float32).reshape(-1, 1, 2))))
         for k, image in enumerate(wrist_views.pop(o["name"], [])):
             entry["wrist_views"].append(skills.save_image(folder, f"images/{o['name']}_wrist_{k}.png", image))
     for i, step in enumerate(steps):
@@ -307,9 +322,9 @@ def main():
                 o["footprint_table"] = app.to_table(o["contour"])[:, :2]
                 o["centre"] = app.to_table(o["centroid"][None])[0]
             scan_heights(app, scene, objects, skill, heights, wrist_views)
-            for o in objects:  # a tall object's outline is cast at half its height
+            for o in objects:  # what it stands on: the outline cast at the table and at its top, overlapped
                 height = heights.get(o["name"], skill["objects"].get(o["name"], {}).get("height_m")) or 0.0
-                o["footprint"] = app.to_table(o["contour"], height / 2)[:, :2]
+                o["footprint"] = footprint(o["contour"], app.to_table, height)
             tmp = Path("skills") / f".recording_{args.skill}"
             shutil.rmtree(tmp, ignore_errors=True)
             recording = record(app, tmp)

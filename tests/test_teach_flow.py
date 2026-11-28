@@ -6,6 +6,7 @@ from pathlib import Path
 
 import cv2
 import numpy as np
+import pytest
 from test_analyse import KEYS
 
 from demo_transfer import app as app_module
@@ -151,7 +152,9 @@ def test_teach_one_demonstration(tmp_path, monkeypatch):
     monkeypatch.setattr(app_module, "time", clock)
     monkeypatch.setattr(teach, "time", clock)
     monkeypatch.setattr(teach, "Embedder", FakeEmbedder)
-    monkeypatch.setattr(teach, "scan_zone", lambda kin, rest: (np.zeros(2), 0.05))  # nothing inside: both get scanned
+    monkeypatch.setattr(teach, "scan_zone", lambda kin, rest: (np.zeros(2), 0.05))
+    # two fixed scan views (aiming has its own test; this fake camera mount can't aim at a picture position)
+    monkeypatch.setattr(teach, "views_of", lambda *a: [REST, {**REST, "shoulder_pan": REST["shoulder_pan"] + 4}])
     monkeypatch.setattr(sys, "argv", ["teach.py", "demo"])
 
     teach.main()
@@ -159,11 +162,14 @@ def test_teach_one_demonstration(tmp_path, monkeypatch):
     skill = skills.load(Path("skills/demo"))
     assert [skills.step_sequence(d) for d in skill["demonstrations"]] == [[("block", "bowl")]]
     assert {n: o["height_m"] for n, o in skill["objects"].items()} == {"block": 0.04, "bowl": 0.04}
-    assert [len(o["wrist_views"]) for o in skill["objects"].values()] == [5, 5]  # the height scan views
+    assert [len(o["wrist_views"]) for o in skill["objects"].values()] == [2, 2]  # the height scan views
+    for o in skill["objects"].values():  # what run.py's DINO look needs
+        assert len(o["looks"]) == 1 and (Path("skills/demo") / o["looks"][0]["mask"]).exists()
+        assert o["floor_mm2"][0] > 0
     step = skill["demonstrations"][0]["steps"][0]
     assert (Path("skills/demo") / step["wrist_view"]).exists()
     assert not Path("skills/.recording_demo").exists()
-    assert follower.read()["shoulder_pan"] == REST["shoulder_pan"]  # back at rest
+    assert follower.read()["shoulder_pan"] == pytest.approx(REST["shoulder_pan"])  # back at rest
 
 
 def test_later_demonstrations_ignore_objects_the_skill_does_not_know(tmp_path):
