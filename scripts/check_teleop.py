@@ -3,8 +3,9 @@
     python scripts/check_teleop.py --port COM6 --id my_follower --leader-port COM3 --leader-id my_leader
         [--leader-type so101_leader | encoder_leader] [--seconds 20]
 
-The follower glides to the leader's pose (no jump), then follows the leader live. Ctrl+C stops early;
-the follower's torque turns off on exit, so support the arm.
+Hold the leader in the follower's pose while it connects (its readings are shifted to match the follower's),
+then line it up with the follower: once every joint is within 5 deg (gripper 10) the follower follows it live.
+Ctrl+C stops early; the follower's torque turns off on exit, so support the arm.
 """
 
 import argparse
@@ -14,8 +15,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from demo_transfer.motion import move_to  # noqa: E402
-from demo_transfer.robot import Follower, Leader  # noqa: E402
+from demo_transfer.robot import Follower, Leader, LeaderAtFollower, leader_gap  # noqa: E402
 
 
 def main():
@@ -29,13 +29,13 @@ def main():
     args = parser.parse_args()
 
     follower = Follower(args.port, args.id)
-    leader = Leader(args.leader_port, args.leader_id, args.leader_type)
+    print("Hold the leader in the same pose as the follower until it is connected.")
+    leader = LeaderAtFollower(Leader(args.leader_port, args.leader_id, args.leader_type), follower)
     try:
-        before = follower.read()
-        target = leader.read()
-        print("gap before glide (leader - follower):", {j: round(target[j] - before[j], 1) for j in target})
-        move_to(follower, target)
-        print(f"glide done; live teleop for {args.seconds:.0f} s")
+        while gap := leader_gap(leader.read(), follower.read()):
+            print("line the leader up (leader - follower):", {j: round(d) for j, d in gap.items()})
+            time.sleep(0.5)
+        print(f"matched; live teleop for {args.seconds:.0f} s")
         end = time.monotonic() + args.seconds
         while time.monotonic() < end:
             follower.command(leader.read())

@@ -7,7 +7,8 @@ A new SKILL name starts a Skill in skills/SKILL/; an existing one gets more Demo
 3. Objects are found by difference; A + drag a box adds a missed one.
 4. Names: typed for a new Skill (Delete drops an object), DINOv2 for later Demonstrations.
 5. Height scan for objects without a height (pan and wrist flex only). E types a height.
-6. Enter: the follower glides to the leader and follows it; Enter again stops recording.
+6. Enter, then line the leader up with the follower (the screen says which joints are off): once it matches, the
+   follower follows it and recording starts; Enter again stops recording.
 7-10. Steps, roles and review: Enter keeps the Demonstration, Backspace discards it.
 Esc stops the arm where it is; Enter then returns it to the Rest Pose.
 Needs: calibration/ (calibrate_lens.py, calibrate_robot.py), config.json's follower and leader.
@@ -34,6 +35,7 @@ from demo_transfer.detect import detect_objects  # noqa: E402
 from demo_transfer.geometry import invert  # noqa: E402
 from demo_transfer.match import Embedder, crop, name_objects  # noqa: E402
 from demo_transfer.record import RATE_HZ, Recording, teleop_step  # noqa: E402
+from demo_transfer.robot import leader_gap  # noqa: E402
 from demo_transfer.scan import (  # noqa: E402
     AIM_HEIGHT_M,
     in_scan_zone,
@@ -221,7 +223,10 @@ def record(app, folder):
     while app.live([("Enter: link the leader arm and start the Demonstration | Esc: quit", ui.YELLOW)],
                    wrist=True) != ui.KEY_ENTER:
         pass
-    app.move(app.leader.read(), [("The follower glides to the leader's pose", ui.WHITE)])
+    while gap := leader_gap(app.leader.read(), app.follower.read()):  # no jump when the leader takes over
+        app.live([("Move the leader to match the follower: " + "  ".join(f"{j} {d:+.0f}" for j, d in gap.items()),
+                   ui.YELLOW)], wrist=True)
+    app.moved = True
     recording, start = Recording(folder), time.monotonic()
     try:
         while True:

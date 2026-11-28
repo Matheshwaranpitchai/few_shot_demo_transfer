@@ -1,4 +1,4 @@
-from demo_transfer.robot import JOINTS, FakeFollower
+from demo_transfer.robot import JOINTS, FakeFollower, FakeLeader
 
 
 def test_command_is_reached_and_read_back():
@@ -38,3 +38,16 @@ def test_no_motion_with_torque_off():
     robot.torque(False)
     robot.command({"shoulder_pan": 20.0})
     assert robot.read()["shoulder_pan"] == 0.0
+
+
+def test_leader_is_zeroed_to_the_follower_and_must_be_lined_up():
+    from demo_transfer.robot import LeaderAtFollower, leader_gap
+
+    follower = FakeFollower(start={**dict.fromkeys(JOINTS, 0.0), "shoulder_lift": -100.0})
+    plain = FakeLeader({**dict.fromkeys(JOINTS, 0.0), "shoulder_lift": -97.0})  # its own zero is 3 deg off
+    leader = LeaderAtFollower(plain, follower)
+    assert leader.read() == follower.read()  # held in the follower's pose: they read the same
+    assert leader_gap(leader.read(), follower.read()) == {}
+    plain.pose["elbow_flex"] = 12.0
+    plain.pose["gripper"] = 8.0
+    assert leader_gap(leader.read(), follower.read()) == {"elbow_flex": 12.0}  # the gripper may be 10 off
