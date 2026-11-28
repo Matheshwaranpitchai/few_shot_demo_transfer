@@ -5,7 +5,8 @@
 A new SKILL name starts a Skill in skills/SKILL/; an existing one gets more Demonstrations.
 1. Empty Scene with the arm at Rest Pose.                2. Place the objects outside the Scan Zone (drawn).
 3. Objects are found by difference; A + drag a box adds a missed one.
-4. Names: typed for a new Skill (Delete drops an object), DINOv2 for later Demonstrations.
+4. Names: typed for a new Skill (Delete drops an object). Later Demonstrations: DINOv2 names the Skill's
+   objects and ignores every other object.
 5. Height scan for objects without a height (pan and wrist flex only). E types a height.
 6. Enter: the follower glides to the leader and follows it; Enter again stops recording.
 7-10. Steps, roles and review: Enter keeps the Demonstration, Backspace discards it.
@@ -39,7 +40,7 @@ from demo_transfer.scan import (  # noqa: E402
     in_scan_zone,
     measure_height,
     plan_views,
-    scan_zone_radius,
+    scan_zone,
     wait_still,
 )
 
@@ -53,10 +54,11 @@ GUIDANCE = ("Record another Demonstration only to show a new way of picking (top
 
 
 # ----------------------------------------------------------------------------- drawing
-def zone_pixels(app, radius):
+def zone_pixels(app, zone):
     """The Scan Zone circle on the table, as External Camera pixels."""
+    (cx, cy), radius = zone
     a = np.linspace(0, 2 * np.pi, 72)
-    points = np.column_stack([radius * np.cos(a), radius * np.sin(a), np.zeros_like(a)])
+    points = np.column_stack([cx + radius * np.cos(a), cy + radius * np.sin(a), np.zeros_like(a)])
     points[:, 2] = [-(app.plane[0] * x + app.plane[1] * y + app.plane[3]) / app.plane[2] for x, y, _ in points]
     T = invert(app.T_base_external)
     K, dist, _ = app.external_lens
@@ -78,7 +80,7 @@ def draw(image, objects, zone=None, highlight=None):
 
 
 # ----------------------------------------------------------------------------- screens
-def find_objects(app, empty, zone, radius):
+def find_objects(app, empty, zone, outline):
     """Live detection while the user places objects. A + drag adds a missed object. Returns (scene, objects)."""
     added, box = [], {"armed": False, "start": None, "end": None}
 
@@ -106,8 +108,8 @@ def find_objects(app, empty, zone, radius):
         scene = app.external.read_latest()
         objects = detect_objects(empty, scene, app.to_table) + added
         for o in objects:
-            o["in_zone"] = in_scan_zone(app.to_table(o["contour"])[:, :2], radius)
-        shown = draw(scene, objects, zone)
+            o["in_zone"] = in_scan_zone(app.to_table(o["contour"])[:, :2], zone)
+        shown = draw(scene, objects, outline)
         if box["start"]:
             cv2.rectangle(shown, box["start"], box["end"], ui.BLUE, 2)
         lines = [(f"Place the objects outside the Scan Zone (yellow): {len(objects)} found", ui.YELLOW),
@@ -149,19 +151,19 @@ def type_height(app, image, prompt):
 
 
 def name_all(app, scene, objects, folder, skill, embedder):
-    """Names from DINOv2 against the Skill's Reference Views; objects it can't name are typed (or dropped)."""
+    """A new Skill: every object's name is typed (Delete drops it). Later Demonstrations: names from DINOv2 against
+    the Skill's Reference Views, and objects it doesn't recognise are ignored."""
     references = {name: embedder.embed([cv2.imread(str(folder / v)) for v in o["views"]])
                   for name, o in skill["objects"].items() if o["views"]}
     if references:
         crops = [crop(scene, o["contour"]) for o in objects]
         embeddings = app.wait(app.pool.submit(embedder.embed, crops), [("Recognising objects", ui.WHITE)])
-        for o, name in zip(objects, name_objects(embeddings, references), strict=True):
-            o["name"] = name
+        named = [{**o, "name": name} for o, name in zip(objects, name_objects(embeddings, references), strict=True)]
+        return [o for o in named if o["name"]]
     kept = []
     for i, o in enumerate(objects):
-        if not o.get("name"):
-            o["name"] = type_text(app, draw(scene, objects, highlight=i), "Name of the highlighted object",
-                                  allowed=NAME_CHARS)
+        o["name"] = type_text(app, draw(scene, objects, highlight=i), "Name of the highlighted object",
+                              allowed=NAME_CHARS)
         if o["name"]:
             kept.append(o)
     return kept
@@ -288,11 +290,11 @@ def main():
     embedder = app.pool.submit(Embedder)  # ~8 s, while the user sets up the scene
     try:
         empty = app.take_empty_scene()
-        radius = scan_zone_radius(app.kin, app.rest)
-        zone = zone_pixels(app, radius)
+        zone = scan_zone(app.kin, app.rest)
+        outline = zone_pixels(app, zone)
         heights, wrist_views = {}, {}
         while True:
-            scene, objects = find_objects(app, empty, zone, radius)
+            scene, objects = find_objects(app, empty, zone, outline)
             objects = name_all(app, scene, objects, folder, skill, app.wait(embedder, [("Loading DINOv2", ui.WHITE)]))
             if not objects:
                 continue

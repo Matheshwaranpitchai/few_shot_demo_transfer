@@ -151,7 +151,7 @@ def test_teach_one_demonstration(tmp_path, monkeypatch):
     monkeypatch.setattr(app_module, "time", clock)
     monkeypatch.setattr(teach, "time", clock)
     monkeypatch.setattr(teach, "Embedder", FakeEmbedder)
-    monkeypatch.setattr(teach, "scan_zone_radius", lambda kin, rest: 0.05)  # nothing inside: both get scanned
+    monkeypatch.setattr(teach, "scan_zone", lambda kin, rest: (np.zeros(2), 0.05))  # nothing inside: both get scanned
     monkeypatch.setattr(sys, "argv", ["teach.py", "demo"])
 
     teach.main()
@@ -164,3 +164,25 @@ def test_teach_one_demonstration(tmp_path, monkeypatch):
     assert (Path("skills/demo") / step["wrist_view"]).exists()
     assert not Path("skills/.recording_demo").exists()
     assert follower.read()["shoulder_pan"] == REST["shoulder_pan"]  # back at rest
+
+
+def test_later_demonstrations_ignore_objects_the_skill_does_not_know(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from types import SimpleNamespace
+
+    spec = importlib.util.spec_from_file_location("teach", Path(__file__).parents[1] / "scripts" / "teach.py")
+    teach = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(teach)
+    cv2.imwrite(str(tmp_path / "box.png"), np.zeros((8, 8, 3), np.uint8))
+
+    class Embedder:
+        def embed(self, images):  # the reference, then the scene's objects: a box and a stranger
+            return np.array([[1.0, 0]] if len(images) == 1 and images[0].shape == (8, 8, 3) else [[1.0, 0], [0, 1.0]])
+
+    app = SimpleNamespace(pool=ThreadPoolExecutor(1), wait=lambda future, lines: future.result())
+    square = np.array([[10, 10], [30, 10], [30, 30], [10, 30]])
+    objects = [{"contour": square, "centroid": np.array([20.0, 20])},
+               {"contour": square + 50, "centroid": np.array([70.0, 70])}]
+    skill = {"objects": {"box": {"views": ["box.png"]}}}
+    kept = teach.name_all(app, table_image(), objects, tmp_path, skill, Embedder())
+    assert [o["name"] for o in kept] == ["box"]  # no typing asked for the stranger

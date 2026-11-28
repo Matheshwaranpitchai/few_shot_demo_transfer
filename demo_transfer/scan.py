@@ -1,7 +1,7 @@
 """Height scan with the Wrist Camera: only pan and wrist flex move (DESIGN: Teaching step 5).
 
-scan_zone_radius(kin, rest) -> m       how far from the base the arm reaches while scanning, plus a margin
-in_scan_zone(footprint, radius)        does any of an object's footprint (base-frame xy, (M, 2)) lie inside it
+scan_zone(kin, rest) -> (centre xy, radius m)   the circle around the pan axis the arm sweeps while scanning
+in_scan_zone(footprint, zone)          does any of an object's footprint (base-frame xy, (M, 2)) lie inside it
 plan_views(kin, T_tool_wrist, rest, target) -> [(pose, off-axis deg)]   one per PAN_OFFSETS_DEG
 wait_still(read, tick) -> (frame, seconds, settled)   until consecutive frames stop changing
 measure_height(images, T_base_wrists, footprint, plane, K, dist) -> (height m or None, [height per pair])
@@ -18,7 +18,7 @@ from demo_transfer.stereo import object_height, triangulate
 
 PAN_OFFSETS_DEG = (-8, -4, 0, 4, 8)  # ~1.4 cm of baseline per 4 deg at 20 cm from the base
 AIM_HEIGHT_M = 0.03  # aim at this height above the object's centre
-ZONE_MARGIN_M = 0.03
+ZONE_MARGIN_M = 0.02
 SETTLE_MIN_S, SETTLE_MAX_S = 0.3, 3.0
 STILL_GREY, STILL_FRAMES = 1.5, 3  # mean grey change (0-255) between frames below this, this many frames in a row
 PAN, FLEX = ARM_JOINTS.index("shoulder_pan"), ARM_JOINTS.index("wrist_flex")
@@ -29,20 +29,22 @@ def limits_deg(kin, joint):
     return np.degrees([kin.lower[joint], kin.upper[joint]]) - np.degrees(kin.offsets[joint])
 
 
-def scan_zone_radius(kin, rest):
-    """Pan turns the arm about the base's vertical axis, so the zone is a circle: the farthest any link gets
-    horizontally over the whole wrist flex range, with the other joints at rest."""
+def scan_zone(kin, rest):
+    """Pan turns the arm about its own axis (4 cm in front of the base origin), so the zone is a circle around it:
+    the farthest any link gets from that axis over the whole wrist flex range, other joints at rest, plus a margin."""
     links = [child for *_, child in kin.chain]
+    centre = kin.links(np.zeros(len(ARM_JOINTS)), ("shoulder_link",))["shoulder_link"][:2, 3]
     lo, hi = limits_deg(kin, FLEX)
     reach = 0.0
     for flex in np.linspace(lo, hi, 60):
         q = kin._urdf_rad({**rest, "wrist_flex": flex})
-        reach = max(reach, max(np.linalg.norm(T[:2, 3]) for T in kin.links(q, links).values()))
-    return reach + ZONE_MARGIN_M
+        reach = max(reach, max(np.linalg.norm(T[:2, 3] - centre) for T in kin.links(q, links).values()))
+    return centre, reach + ZONE_MARGIN_M
 
 
-def in_scan_zone(footprint, radius):
-    return bool((np.linalg.norm(np.asarray(footprint)[:, :2], axis=1) < radius).any())
+def in_scan_zone(footprint, zone):
+    centre, radius = zone
+    return bool((np.linalg.norm(np.asarray(footprint)[:, :2] - centre, axis=1) < radius).any())
 
 
 def _off_axis_deg(kin, T_tool_wrist, q, target):
