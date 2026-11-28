@@ -5,9 +5,11 @@
 A new SKILL name starts a Skill in skills/SKILL/; an existing one gets more Demonstrations.
 1. Empty Scene with the arm at Rest Pose.                2. Place the objects outside the Scan Zone (drawn).
 3. Objects are found by difference; A + drag a box adds a missed one.
-4. Names: typed for a new Skill (Delete drops an object), DINOv2 for later Demonstrations.
+4. Names: typed for a new Skill (Delete drops an object). Later Demonstrations: DINOv2 names the Skill's
+   objects and ignores every other object.
 5. Height scan for objects without a height (pan and wrist flex only). E types a height.
-6. Enter: the follower glides to the leader and follows it; Enter again stops recording.
+6. Enter, then line the leader up with the follower (the screen says which joints are off): once it matches, the
+   follower follows it and recording starts; Enter again stops recording.
 7-10. Steps, roles and review: Enter keeps the Demonstration, Backspace discards it.
 Esc stops the arm where it is; Enter then returns it to the Rest Pose.
 Needs: calibration/ (calibrate_lens.py, calibrate_robot.py), config.json's follower and leader.
@@ -29,20 +31,16 @@ from demo_transfer import skill as skills  # noqa: E402
 from demo_transfer import ui  # noqa: E402
 from demo_transfer.analyse import Rejected, analyse, object_pose  # noqa: E402
 from demo_transfer.app import WINDOW, App, Cancelled  # noqa: E402
-from demo_transfer.config import add_camera_args, apply_camera_args, load_config  # noqa: E402
-from demo_transfer.detect import detect_objects  # noqa: E402
+from demo_transfer.config import add_camera_args, apply_camera_args, load_config, save_json  # noqa: E402
+from demo_transfer.detect import detect_objects, footprint  # noqa: E402
 from demo_transfer.geometry import invert  # noqa: E402
 from demo_transfer.match import Embedder, crop, name_objects  # noqa: E402
 from demo_transfer.record import RATE_HZ, Recording, teleop_step  # noqa: E402
-from demo_transfer.scan import (  # noqa: E402
-    AIM_HEIGHT_M,
-    in_scan_zone,
-    measure_height,
-    plan_views,
-    scan_zone_radius,
-    wait_still,
-)
+from demo_transfer.robot import leader_gap  # noqa: E402
+from demo_transfer.scan import in_scan_zone, measure, scan_zone, views_of, wait_still  # noqa: E402
+from demo_transfer.stereo import area, overlay  # noqa: E402
 
+SCANS_DIR = Path("scans")  # every height scan, for checking it offline (not in git)
 BOX_THRESHOLD = 7  # inside a box drawn around a missed object the difference threshold is halved
 MAX_HEIGHT_CM = 30
 NAME_CHARS = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-"  # names become file names
@@ -53,10 +51,11 @@ GUIDANCE = ("Record another Demonstration only to show a new way of picking (top
 
 
 # ----------------------------------------------------------------------------- drawing
-def zone_pixels(app, radius):
+def zone_pixels(app, zone):
     """The Scan Zone circle on the table, as External Camera pixels."""
+    (cx, cy), radius = zone
     a = np.linspace(0, 2 * np.pi, 72)
-    points = np.column_stack([radius * np.cos(a), radius * np.sin(a), np.zeros_like(a)])
+    points = np.column_stack([cx + radius * np.cos(a), cy + radius * np.sin(a), np.zeros_like(a)])
     points[:, 2] = [-(app.plane[0] * x + app.plane[1] * y + app.plane[3]) / app.plane[2] for x, y, _ in points]
     T = invert(app.T_base_external)
     K, dist, _ = app.external_lens
@@ -78,13 +77,14 @@ def draw(image, objects, zone=None, highlight=None):
 
 
 # ----------------------------------------------------------------------------- screens
-def find_objects(app, empty, zone, radius):
+def find_objects(app, empty, zone, outline):
     """Live detection while the user places objects. A + drag adds a missed object. Returns (scene, objects)."""
     added, box = [], {"armed": False, "start": None, "end": None}
 
     def on_mouse(event, x, y, *_):
         if not box["armed"]:
             return
+        x, y = app.to_image(x, y)
         if event == cv2.EVENT_LBUTTONDOWN:
             box["start"] = box["end"] = (x, y)
         elif event == cv2.EVENT_MOUSEMOVE and box["start"]:
@@ -106,8 +106,8 @@ def find_objects(app, empty, zone, radius):
         scene = app.external.read_latest()
         objects = detect_objects(empty, scene, app.to_table) + added
         for o in objects:
-            o["in_zone"] = in_scan_zone(app.to_table(o["contour"])[:, :2], radius)
-        shown = draw(scene, objects, zone)
+            o["in_zone"] = in_scan_zone(app.to_table(o["contour"])[:, :2], zone)
+        shown = draw(scene, objects, outline)
         if box["start"]:
             cv2.rectangle(shown, box["start"], box["end"], ui.BLUE, 2)
         lines = [(f"Place the objects outside the Scan Zone (yellow): {len(objects)} found", ui.YELLOW),
@@ -125,11 +125,11 @@ def find_objects(app, empty, zone, radius):
             return app.external.async_read(), objects
 
 
-def type_text(app, image, prompt, text="", allowed=None):
+def type_text(app, image, prompt, text="", allowed=None, side=None):
     """Returns the typed text on Enter, or None on Delete."""
     while True:
         key = app.show(image, [(f"{prompt}: {text}_", ui.YELLOW),
-                               ("Enter: confirm | Delete: drop this object | Esc: quit", ui.WHITE)])
+                               ("Enter: confirm | Delete: drop this object | Esc: quit", ui.WHITE)], side)
         if key == ui.KEY_ENTER and text.strip():
             return text.strip()
         if key == ui.KEY_DELETE:
@@ -138,9 +138,9 @@ def type_text(app, image, prompt, text="", allowed=None):
             text = ui.edit_text(text, key)
 
 
-def type_height(app, image, prompt):
+def type_height(app, image, prompt, side=None):
     while True:
-        text = type_text(app, image, f"{prompt} (cm, 0-{MAX_HEIGHT_CM})", allowed="0123456789.")
+        text = type_text(app, image, f"{prompt} (cm, 0-{MAX_HEIGHT_CM})", allowed="0123456789.", side=side)
         try:
             if text is not None and 0 <= float(text) <= MAX_HEIGHT_CM:
                 return float(text) / 100
@@ -149,19 +149,19 @@ def type_height(app, image, prompt):
 
 
 def name_all(app, scene, objects, folder, skill, embedder):
-    """Names from DINOv2 against the Skill's Reference Views; objects it can't name are typed (or dropped)."""
+    """A new Skill: every object's name is typed (Delete drops it). Later Demonstrations: names from DINOv2 against
+    the Skill's Reference Views, and objects it doesn't recognise are ignored."""
     references = {name: embedder.embed([cv2.imread(str(folder / v)) for v in o["views"]])
                   for name, o in skill["objects"].items() if o["views"]}
     if references:
         crops = [crop(scene, o["contour"]) for o in objects]
         embeddings = app.wait(app.pool.submit(embedder.embed, crops), [("Recognising objects", ui.WHITE)])
-        for o, name in zip(objects, name_objects(embeddings, references), strict=True):
-            o["name"] = name
+        named = [{**o, "name": name} for o, name in zip(objects, name_objects(embeddings, references), strict=True)]
+        return [o for o in named if o["name"]]
     kept = []
     for i, o in enumerate(objects):
-        if not o.get("name"):
-            o["name"] = type_text(app, draw(scene, objects, highlight=i), "Name of the highlighted object",
-                                  allowed=NAME_CHARS)
+        o["name"] = type_text(app, draw(scene, objects, highlight=i), "Name of the highlighted object",
+                              allowed=NAME_CHARS)
         if o["name"]:
             kept.append(o)
     return kept
@@ -186,42 +186,75 @@ def scan_heights(app, scene, objects, skill, heights, wrist_views):
         if o["name"] in measured:
             continue  # an identical copy: scanned once
         label = f"Height scan {n + 1}/{len(todo)}: {o['name']}"
-        views = app.wait(app.pool.submit(plan_views, app.kin, app.T_tool_wrist, app.rest,
-                                         o["centre"] + [0, 0, AIM_HEIGHT_M]), [(f"{label}: planning", ui.WHITE)])
-        images, poses = [], []
-        for pose, _ in views:
-            app.move(pose, [(f"{label}: moving", ui.WHITE)])
+        poses = app.wait(app.pool.submit(views_of, app.kin, app.T_tool_wrist, app.rest, o["centre"], app.plane[:3],
+                                         app.wrist_lens), [(f"{label}: planning", ui.WHITE)])
+        views = []
+        for pose in poses:
+            # wrist flex first, then pan: the gripper is lifted before it swings
+            app.move({"wrist_flex": pose["wrist_flex"]}, [(f"{label}: moving", ui.WHITE)])
+            app.move({"shoulder_pan": pose["shoulder_pan"]}, [(f"{label}: moving", ui.WHITE)])
             frame, _, _ = wait_still(app.wrist.async_read, lambda f, s, label=label: app.live(
-                [(f"{label}: settling", ui.WHITE)], wrist=True))
-            images.append(frame)
-            poses.append(app.kin.fk(app.follower.read()) @ app.T_tool_wrist)
-        K, dist, _ = app.wrist_lens
-        measured[o["name"]] = app.pool.submit(measure_height, images, poses, o["footprint_table"], app.plane, K, dist)
-        wrist_views[o["name"]] = images
+                [(f"{label}: settling", ui.WHITE)]))
+            views.append({"image": frame, "T": app.kin.fk(app.follower.read()) @ app.T_tool_wrist})
+        wrist_views[o["name"]] = [v["image"] for v in views]
+        if len(views) < 2:
+            measured[o["name"]] = None  # couldn't be looked at from here: typed below
+            continue
+        views[0]["area"] = area(o["contour"], app.to_table, app.wrist_lens, views[0]["T"])
+        obj = {"mask": mask_of(o["contour"], scene.shape), "floor": o["footprint_table"],
+               "external": app.external_lens, "T_base_external": app.T_base_external}
+        measured[o["name"]] = (views, app.pool.submit(measure, views, app.wrist_lens, app.plane, obj))
     if todo:
         app.to_rest()
-    for name, future in measured.items():
-        height, _ = app.wait(future, [(f"Measuring {name}", ui.WHITE)])
+    for name, job in measured.items():
+        views, future = job or ([], None)
+        height, unsure, infos = app.wait(future, [(f"Measuring {name}", ui.WHITE)]) if future else (None, True, [])
+        save_scan(name, views, height, unsure, infos)
         image = draw(scene, objects, highlight=next(i for i, o in enumerate(objects) if o["name"] == name))  # noqa: B023
+        # beside it: view 1 with the pixels the height came from, coloured by height (blue table, red top)
+        measured_from = next((i for i in infos if "map" in i), {})
+        side = overlay(views[0]["image"], measured_from, app.wrist_lens, height) if views else None
         if height is None:
-            heights[name] = type_height(app, image, f"No height found for {name}: type it")
+            problem = next((i["problem"] for i in infos if i.get("problem")), "not enough views")
+            heights[name] = type_height(app, image, f"No height for {name} ({problem}): type it", side)
             continue
         while True:
-            key = app.show(image, [(f"{name}: {height * 100:.1f} cm", ui.GREEN),
-                                   ("Enter: accept | E: type the height | Esc: quit", ui.WHITE)])
+            key = app.show(image, [(f"{name}: {height * 100:.1f} cm" + (" (unsure)" if unsure else ""),
+                                    ui.YELLOW if unsure else ui.GREEN),
+                                   ("Enter: accept | E: type the height | Esc: quit", ui.WHITE)], side)
             if key == ui.KEY_ENTER:
                 heights[name] = height
                 break
             if key == KEY_E:
-                heights[name] = type_height(app, image, f"Height of {name}")
+                heights[name] = type_height(app, image, f"Height of {name}", side)
                 break
 
 
+def save_scan(name, views, height, unsure, infos):
+    """Every height scan to scans/<time>_<name>/ (views, camera poses, each pair's details), to re-check it offline."""
+    folder = SCANS_DIR / f"{datetime.now().strftime('%Y%m%d_%H%M%S')}_{name}"
+    folder.mkdir(parents=True, exist_ok=True)
+    for k, view in enumerate(views):
+        cv2.imwrite(str(folder / f"view_{k}.png"), view["image"])
+    save_json(folder / "scan.json", {"height_m": height, "unsure": unsure,
+                                     "T_base_wrist": [v["T"].tolist() for v in views],
+                                     "pairs": [{k: v for k, v in i.items() if k != "map"} for i in infos]})
+    print(f"{name}: height {height}, unsure {unsure}, saved {folder}")
+
+
+def mask_of(contour, shape):
+    mask = np.zeros(shape[:2], np.uint8)
+    cv2.fillPoly(mask, [np.asarray(contour, np.int32).reshape(-1, 1, 2)], 255)
+    return mask
+
+
 def record(app, folder):
-    while app.live([("Enter: link the leader arm and start the Demonstration | Esc: quit", ui.YELLOW)],
-                   wrist=True) != ui.KEY_ENTER:
+    while app.live([("Enter: link the leader arm and start the Demonstration | Esc: quit", ui.YELLOW)]) != ui.KEY_ENTER:
         pass
-    app.move(app.leader.read(), [("The follower glides to the leader's pose", ui.WHITE)])
+    while gap := leader_gap(app.leader.read(), app.follower.read()):  # no jump when the leader takes over
+        app.live([("Move the leader to match the follower: " + "  ".join(f"{j} {d:+.0f}" for j, d in gap.items()),
+                   ui.YELLOW)])
+    app.moved = True
     recording, start = Recording(folder), time.monotonic()
     try:
         while True:
@@ -229,10 +262,8 @@ def record(app, folder):
             follower, leader, load = teleop_step(app.follower, app.leader)
             wrist, external = app.wrist.read_latest(), app.external.read_latest()
             recording.add(tick, follower, leader, load, wrist, external)
-            key = ui.show(WINDOW, ui.compose([external, wrist], [
-                (f"Recording {tick - start:.1f} s | Enter: stop | Esc: stop the arm", ui.RED)]))
-            if key == ui.KEY_ESC:
-                raise Cancelled
+            key = app.show(external, [(f"Recording {tick - start:.1f} s | Enter: stop | Esc: stop the arm", ui.RED)],
+                           side=wrist)
             if key == ui.KEY_ENTER:
                 break
             time.sleep(max(0.0, 1 / RATE_HZ - (time.monotonic() - tick)))
@@ -257,6 +288,7 @@ def save(name, folder, skill, plane, scene, objects, heights, wrist_views, steps
         folder, created = skills.create(name)
         skill.update(created)
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    scene_path = skills.save_image(folder, f"images/scene_{stamp}.png", scene)
     for i, o in enumerate(objects):
         entry = skill["objects"].setdefault(o["name"], {"height_m": None, "views": [], "wrist_views": [],
                                                         "outline": object_pose(o["footprint"], plane)[1]})
@@ -264,6 +296,11 @@ def save(name, folder, skill, plane, scene, objects, heights, wrist_views, steps
             entry["height_m"] = heights.get(o["name"])
         entry["views"].append(skills.save_image(folder, f"images/{o['name']}_external_{stamp}_{i}.png",
                                                 crop(scene, o["contour"])))
+        # for run.py's DINO look: the whole picture, the object's mask in it, and its footprint area
+        mask = skills.save_image(folder, f"images/{o['name']}_mask_{stamp}_{i}.png", mask_of(o["contour"], scene.shape))
+        entry.setdefault("looks", []).append({"scene": scene_path, "mask": mask})
+        entry.setdefault("floor_mm2", []).append(float(cv2.contourArea(
+            (np.asarray(o["footprint"]) * 1000).astype(np.float32).reshape(-1, 1, 2))))
         for k, image in enumerate(wrist_views.pop(o["name"], [])):
             entry["wrist_views"].append(skills.save_image(folder, f"images/{o['name']}_wrist_{k}.png", image))
     for i, step in enumerate(steps):
@@ -288,11 +325,11 @@ def main():
     embedder = app.pool.submit(Embedder)  # ~8 s, while the user sets up the scene
     try:
         empty = app.take_empty_scene()
-        radius = scan_zone_radius(app.kin, app.rest)
-        zone = zone_pixels(app, radius)
+        zone = scan_zone(app.kin, app.rest)
+        outline = zone_pixels(app, zone)
         heights, wrist_views = {}, {}
         while True:
-            scene, objects = find_objects(app, empty, zone, radius)
+            scene, objects = find_objects(app, empty, zone, outline)
             objects = name_all(app, scene, objects, folder, skill, app.wait(embedder, [("Loading DINOv2", ui.WHITE)]))
             if not objects:
                 continue
@@ -300,9 +337,9 @@ def main():
                 o["footprint_table"] = app.to_table(o["contour"])[:, :2]
                 o["centre"] = app.to_table(o["centroid"][None])[0]
             scan_heights(app, scene, objects, skill, heights, wrist_views)
-            for o in objects:  # a tall object's outline is cast at half its height
+            for o in objects:  # what it stands on: the outline cast at the table and at its top, overlapped
                 height = heights.get(o["name"], skill["objects"].get(o["name"], {}).get("height_m")) or 0.0
-                o["footprint"] = app.to_table(o["contour"], height / 2)[:, :2]
+                o["footprint"] = footprint(o["contour"], app.to_table, height)
             tmp = Path("skills") / f".recording_{args.skill}"
             shutil.rmtree(tmp, ignore_errors=True)
             recording = record(app, tmp)

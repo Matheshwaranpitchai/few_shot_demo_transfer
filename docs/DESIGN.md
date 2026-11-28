@@ -38,18 +38,20 @@ Every number below is a starting default kept in a config file.
    - 5×5 blur, then LAB difference against the Empty Scene, with darkening weighted 0.3 so shadows count less.
    - Threshold 14, then 5×5 open and close.
    - Drop regions under 100 px and regions more than 0.45 m from the base.
-   - Each region left is one object. Its centre is the area centroid, and its outline is the silhouette.
+   - Each region left is one object, its outline the silhouette. What it stands on (its footprint) is the outline cast onto the table and cast at the object's top height, overlapped (the camera also sees the near sides); its centre is the footprint's area centre.
 4. **Name objects:**
    - First Demonstration of a Skill: each object is highlighted in turn and the user types its name, or presses Delete to drop it.
-   - Later Demonstrations: objects get their names by DINOv2 matching against the Skill's **Reference Views**.
+   - Later Demonstrations: objects get their names by DINOv2 matching against the Skill's **Reference Views**; objects it doesn't recognise are ignored.
    - A missed object: press A and drag a box. The difference is redone inside the box with a lower threshold.
 5. **Height scan**, once per object per Skill. An object that already has a height is skipped.
-   - Only pan and wrist flex move, nearest object first, with no per-move collision checks (objects are outside the Scan Zone). Objects inside the zone count as height 0.
-   - Wait for each wrist frame until consecutive frames stop changing (adaptive, with a minimum and a maximum wait).
-   - Wrist stereo over the view pairs gives the height as their median. It is shown on screen, and E lets the user type it in cm (0–30).
+   - Only pan and wrist flex move (wrist flex first, then pan), nearest object first, with no per-move collision checks (objects are outside the Scan Zone, a circle around the pan axis). Objects inside the zone get a typed height.
+   - Up to 4 views: the first puts the object's foot just above the jaws in the wrist picture, the others put it left and right of centre.
+   - Wait for each wrist picture until it stops moving: at least 0.45 s, at most 1 s (measured on the robot: the arm sways for 0.3–0.4 s).
+   - Stereo of view 1 against each other view (ported from ordt2): the camera move is corrected from still-scene matches (the joint readings are ~1° out), a plane sweep gives each pixel its height, the table is fitted around the object, and the top is the highest well-supported peak. The height is the middle of the corrected pairs ("unsure" if none was corrected or they differ by more than 1 cm). It is shown on screen, and E lets the user type it in cm (0–30).
    - The wrist views are kept as Reference Views.
 6. **Record the Demonstration** with leader-arm teleop.
-   - The leader is linked only for the Demonstration. When it starts, the follower glides smoothly to the leader's pose (no jump, no reference-pose step, no offset), then follows it live.
+   - When the leader connects, it is held in the follower's pose and its readings are shifted to equal the follower's (its own zero, e.g. the encoder leader's reference pose, doesn't matter).
+   - The leader is linked only for the Demonstration. Before it starts, the user lines the leader up with the follower (within 5°, gripper within 10); then the follower follows it live, with no jump and without moving on its own.
    - Enter starts and stops recording. Joints and both cameras are logged at about 30 Hz.
 7. **Split into Steps** at gripper events.
    - A hold starts when the gripper has been still for 0.2 s and is either blocked more than 2 units wider than the leader commands, or loaded above 100.
@@ -65,6 +67,7 @@ Every number below is a starting default kept in a config file.
    - the object-in-gripper offset at the close, taken from the follower joints (no slip assumed)
    - the gripper's closed position
    - the Wrist Camera frame at pre-pick, kept as a Reference View
+   - and per object: the whole External Camera picture with the object's mask in it, and its footprint area (for Execution's DINOv2 look)
 10. **Review.** The arm returns to Rest Pose and the UI shows the Steps found ("Step 1: block → bowl"). Enter keeps the Demonstration and Backspace discards it.
 11. **Guidance**, after each kept Demonstration: "Record another Demonstration only to show a new way of picking (top-down, sideways), or the object at a new place or turned so it looks different to the cameras. Repeating the same one doesn't help."
 
@@ -73,9 +76,10 @@ Every number below is a starting default kept in a config file.
 
 ## Execution
 
-1. **Empty Scene** per session, then place the objects.
-2. **Detect** once, while the arm is still.
-   - Background difference as in Teaching, then DINOv2 matching to the Skill's objects. Objects that aren't part of the task are ignored.
+1. **Place the objects.** No Empty Scene is needed.
+2. **Detect** once, while the arm is still, with DINOv2 alone (ported from ordt2's tested look).
+   - Each object's reference patches (inside its masks from Teaching) against every patch of the picture within reach. A connected region of alike patches is a copy if its best patch is at least 0.7 alike and it is at least the object's size. Objects that aren't part of the task are ignored.
+   - A fine pass (DINOv2 again on a crop 3× the region) gives the outline: the similarity map cut where the footprint's area comes closest to the object's area in the Demonstrations.
    - Yaw comes from fitting the stored silhouette. Symmetric objects give up to 12 evenly spread candidate yaws, and each one is tried in IK.
    - With identical copies, take the copy closest to the base whose pick IK succeeds. A copy already within 1 cm of its place pose is skipped.
 3. **Choose a Pick Variant per Step.** Take the nearest Demonstration (by object pose) whose IK succeeds.

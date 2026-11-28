@@ -4,6 +4,9 @@ detect_objects(empty, scene, to_table) -> [{"contour", "centroid", "area"}], lar
 table_projector(lens, extrinsics) / camera_projector(lens, T_base_camera, plane)
   -> to_table(pixels (N, 2), height=0) -> points (N, 3) on the table plane raised
   by `height` m, base frame, metres.
+footprint(outline, to_table, height) -> (N, 2)   what an object stands on, base-frame xy
+centre_of(footprint) -> (2,)                    its area centre
+project(points, lens, T_base_camera) -> pixels (N, 2)
 """
 
 import cv2
@@ -62,3 +65,39 @@ def camera_projector(lens, T_base_camera, plane):
         return (origin[:, None] + rays * s).T
 
     return to_table
+
+
+def footprint(outline, to_table, height):
+    """What an object stands on, from its External Camera outline (N, 2) px and its height. The camera sees the top
+    and the near sides: cast onto the table the outline reaches past the object on the far side, cast at the top's
+    height it reaches past it on the camera's side. The overlap of the two is under the top."""
+    low = to_table(outline)[:, :2]
+    if not height:  # unknown or flat: the table cast is all there is
+        return low
+    high = to_table(outline, height)[:, :2]
+    corner = np.vstack([low, high]).min(axis=0) - 0.005
+    size = np.ceil((np.vstack([low, high]).max(axis=0) - corner) * 1000).astype(int) + 10
+
+    def drawn(points):  # on a 1 mm grid
+        canvas = np.zeros((size[1], size[0]), np.uint8)
+        cv2.fillPoly(canvas, [np.round((points - corner) * 1000).astype(np.int32).reshape(-1, 1, 2)], 255)
+        return canvas
+
+    contours = cv2.findContours(drawn(low) & drawn(high), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[0]
+    if not contours:  # a tall thin object seen from the side: no overlap
+        return low
+    return max(contours, key=cv2.contourArea).reshape(-1, 2) / 1000.0 + corner
+
+
+def centre_of(footprint_xy):
+    """Area centre: the mean of outline points would bunch where the outline bends."""
+    m = cv2.moments(np.asarray(footprint_xy, np.float32).reshape(-1, 1, 2))
+    return np.array([m["m10"], m["m01"]]) / m["m00"]
+
+
+def project(points, lens, T_base_camera):
+    """Pixels (N, 2) of base-frame points (N, 3)."""
+    K, dist = lens[:2]
+    T = np.linalg.inv(T_base_camera)
+    return cv2.projectPoints(np.asarray(points, np.float64).reshape(-1, 1, 3), cv2.Rodrigues(T[:3, :3])[0], T[:3, 3],
+                             K, dist)[0].reshape(-1, 2)

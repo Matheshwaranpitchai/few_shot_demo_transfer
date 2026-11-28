@@ -6,6 +6,7 @@ from pathlib import Path
 
 import cv2
 import numpy as np
+import pytest
 from test_analyse import KEYS
 
 from demo_transfer import app as app_module
@@ -17,7 +18,7 @@ from demo_transfer.robot import JOINTS, FakeFollower
 
 W, H, F = 640, 480, 500.0
 T_BASE_EXTERNAL = make_T(np.diag([1.0, -1.0, -1.0]), [0.2, 0.0, 0.6])  # 60 cm above the table, looking down
-REST = dict(zip(JOINTS, (0.0, -100.0, 90.0, 60.0, 0.0, 50.0), strict=True))
+REST = dict(zip(JOINTS, KEYS[0][0], strict=True))  # where the scripted leader starts: the line-up passes at once
 
 
 def pixel(x, y):
@@ -151,7 +152,9 @@ def test_teach_one_demonstration(tmp_path, monkeypatch):
     monkeypatch.setattr(app_module, "time", clock)
     monkeypatch.setattr(teach, "time", clock)
     monkeypatch.setattr(teach, "Embedder", FakeEmbedder)
-    monkeypatch.setattr(teach, "scan_zone_radius", lambda kin, rest: 0.05)  # nothing inside: both get scanned
+    monkeypatch.setattr(teach, "scan_zone", lambda kin, rest: (np.zeros(2), 0.05))
+    # two fixed scan views (aiming has its own test; this fake camera mount can't aim at a picture position)
+    monkeypatch.setattr(teach, "views_of", lambda *a: [REST, {**REST, "shoulder_pan": REST["shoulder_pan"] + 4}])
     monkeypatch.setattr(sys, "argv", ["teach.py", "demo"])
 
     teach.main()
@@ -159,8 +162,33 @@ def test_teach_one_demonstration(tmp_path, monkeypatch):
     skill = skills.load(Path("skills/demo"))
     assert [skills.step_sequence(d) for d in skill["demonstrations"]] == [[("block", "bowl")]]
     assert {n: o["height_m"] for n, o in skill["objects"].items()} == {"block": 0.04, "bowl": 0.04}
-    assert [len(o["wrist_views"]) for o in skill["objects"].values()] == [5, 5]  # the height scan views
+    assert [len(o["wrist_views"]) for o in skill["objects"].values()] == [2, 2]  # the height scan views
+    for o in skill["objects"].values():  # what run.py's DINO look needs
+        assert len(o["looks"]) == 1 and (Path("skills/demo") / o["looks"][0]["mask"]).exists()
+        assert o["floor_mm2"][0] > 0
     step = skill["demonstrations"][0]["steps"][0]
     assert (Path("skills/demo") / step["wrist_view"]).exists()
     assert not Path("skills/.recording_demo").exists()
-    assert follower.read()["shoulder_pan"] == REST["shoulder_pan"]  # back at rest
+    assert follower.read()["shoulder_pan"] == pytest.approx(REST["shoulder_pan"])  # back at rest
+
+
+def test_later_demonstrations_ignore_objects_the_skill_does_not_know(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from types import SimpleNamespace
+
+    spec = importlib.util.spec_from_file_location("teach", Path(__file__).parents[1] / "scripts" / "teach.py")
+    teach = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(teach)
+    cv2.imwrite(str(tmp_path / "box.png"), np.zeros((8, 8, 3), np.uint8))
+
+    class Embedder:
+        def embed(self, images):  # the reference, then the scene's objects: a box and a stranger
+            return np.array([[1.0, 0]] if len(images) == 1 and images[0].shape == (8, 8, 3) else [[1.0, 0], [0, 1.0]])
+
+    app = SimpleNamespace(pool=ThreadPoolExecutor(1), wait=lambda future, lines: future.result())
+    square = np.array([[10, 10], [30, 10], [30, 30], [10, 30]])
+    objects = [{"contour": square, "centroid": np.array([20.0, 20])},
+               {"contour": square + 50, "centroid": np.array([70.0, 70])}]
+    skill = {"objects": {"box": {"views": ["box.png"]}}}
+    kept = teach.name_all(app, table_image(), objects, tmp_path, skill, Embedder())
+    assert [o["name"] for o in kept] == ["box"]  # no typing asked for the stranger

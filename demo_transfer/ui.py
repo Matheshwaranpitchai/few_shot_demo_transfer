@@ -177,9 +177,9 @@ def side_by_side(images, height=360, labels=()):
     return np.hstack(scaled)
 
 
-def compose(panels, lines, labels=()):
+def compose(panels, lines, labels=(), height=360):
     """Camera panels side by side above a strip with status lines [(text, colour)]."""
-    screen = side_by_side(panels, labels=labels)
+    screen = side_by_side(panels, height=height, labels=labels)
     # A black strip under the panels:
     # - As wide as the screen; 26 px per text line + 12.
     # - np.zeros((rows, columns, 3), np.uint8): all 0 = black.
