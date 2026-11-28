@@ -14,6 +14,7 @@ stereo_height(view_a, view_b, lens, plane, obj) -> (height m or None, info dict)
   4. The object: matched pixels whose point and its foot both fall in the External Camera's mask; their heights above
      the table under them; the top is the highest well-supported histogram peak (walls spread, the top piles up).
 area(obj outline, to_table, lens, T_base_wrist) -> uint8 mask   where the object can show, whatever its height
+overlay(image, info, lens, top_m) -> image   view 1 with the measured pixels coloured by height
 jaw_area((width, height)) -> bool mask                          where the gripper's jaws can show
 """
 
@@ -255,8 +256,24 @@ def stereo_height(view_a, view_b, lens, plane, obj):
     if len(lifted) < needed:
         info["problem"] = f"too few matched pixels above the table ({len(lifted)}, {needed} needed)"
         return None, info
+    # for overlay(): the pixels the height is measured from (undistorted, at SCALE) and their height above the table
+    info["map"] = (columns[over] + x0, rows[over] + y0, above)
     top = highest_peak(lifted)
     if top is None:
         info["problem"] = "no clear top"
         return None, info
     return max(0.0, top), info
+
+
+def overlay(image, info, lens, top_m=None):
+    """View 1 (undistorted, half size) with the pixels the height was measured from coloured by their height above
+    the measured table: blue = table, red = the top (or above)."""
+    K, dist, _ = lens
+    shown = cv2.resize(cv2.undistort(image, K, dist), None, fx=SCALE, fy=SCALE, interpolation=cv2.INTER_AREA)
+    if "map" not in info:
+        return shown
+    x, y, above = info["map"]
+    top_m = max(0.01, 1.1 * (top_m or (above.max() if len(above) else 0.01)))
+    colours = cv2.applyColorMap(np.clip(above / top_m * 255, 0, 255).astype(np.uint8)[:, None], cv2.COLORMAP_JET)
+    shown[y, x] = colours[:, 0]
+    return shown

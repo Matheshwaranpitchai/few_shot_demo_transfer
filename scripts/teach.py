@@ -31,15 +31,16 @@ from demo_transfer import skill as skills  # noqa: E402
 from demo_transfer import ui  # noqa: E402
 from demo_transfer.analyse import Rejected, analyse, object_pose  # noqa: E402
 from demo_transfer.app import WINDOW, App, Cancelled  # noqa: E402
-from demo_transfer.config import add_camera_args, apply_camera_args, load_config  # noqa: E402
+from demo_transfer.config import add_camera_args, apply_camera_args, load_config, save_json  # noqa: E402
 from demo_transfer.detect import detect_objects, footprint  # noqa: E402
 from demo_transfer.geometry import invert  # noqa: E402
 from demo_transfer.match import Embedder, crop, name_objects  # noqa: E402
 from demo_transfer.record import RATE_HZ, Recording, teleop_step  # noqa: E402
 from demo_transfer.robot import leader_gap  # noqa: E402
 from demo_transfer.scan import in_scan_zone, measure, scan_zone, views_of, wait_still  # noqa: E402
-from demo_transfer.stereo import area  # noqa: E402
+from demo_transfer.stereo import area, overlay  # noqa: E402
 
+SCANS_DIR = Path("scans")  # every height scan, for checking it offline (not in git)
 BOX_THRESHOLD = 7  # inside a box drawn around a missed object the difference threshold is halved
 MAX_HEIGHT_CM = 30
 NAME_CHARS = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-"  # names become file names
@@ -83,6 +84,7 @@ def find_objects(app, empty, zone, outline):
     def on_mouse(event, x, y, *_):
         if not box["armed"]:
             return
+        x, y = app.to_image(x, y)
         if event == cv2.EVENT_LBUTTONDOWN:
             box["start"] = box["end"] = (x, y)
         elif event == cv2.EVENT_MOUSEMOVE and box["start"]:
@@ -123,11 +125,11 @@ def find_objects(app, empty, zone, outline):
             return app.external.async_read(), objects
 
 
-def type_text(app, image, prompt, text="", allowed=None):
+def type_text(app, image, prompt, text="", allowed=None, side=None):
     """Returns the typed text on Enter, or None on Delete."""
     while True:
         key = app.show(image, [(f"{prompt}: {text}_", ui.YELLOW),
-                               ("Enter: confirm | Delete: drop this object | Esc: quit", ui.WHITE)])
+                               ("Enter: confirm | Delete: drop this object | Esc: quit", ui.WHITE)], side)
         if key == ui.KEY_ENTER and text.strip():
             return text.strip()
         if key == ui.KEY_DELETE:
@@ -136,9 +138,9 @@ def type_text(app, image, prompt, text="", allowed=None):
             text = ui.edit_text(text, key)
 
 
-def type_height(app, image, prompt):
+def type_height(app, image, prompt, side=None):
     while True:
-        text = type_text(app, image, f"{prompt} (cm, 0-{MAX_HEIGHT_CM})", allowed="0123456789.")
+        text = type_text(app, image, f"{prompt} (cm, 0-{MAX_HEIGHT_CM})", allowed="0123456789.", side=side)
         try:
             if text is not None and 0 <= float(text) <= MAX_HEIGHT_CM:
                 return float(text) / 100
@@ -192,7 +194,7 @@ def scan_heights(app, scene, objects, skill, heights, wrist_views):
             app.move({"wrist_flex": pose["wrist_flex"]}, [(f"{label}: moving", ui.WHITE)])
             app.move({"shoulder_pan": pose["shoulder_pan"]}, [(f"{label}: moving", ui.WHITE)])
             frame, _, _ = wait_still(app.wrist.async_read, lambda f, s, label=label: app.live(
-                [(f"{label}: settling", ui.WHITE)], wrist=True))
+                [(f"{label}: settling", ui.WHITE)]))
             views.append({"image": frame, "T": app.kin.fk(app.follower.read()) @ app.T_tool_wrist})
         wrist_views[o["name"]] = [v["image"] for v in views]
         if len(views) < 2:
@@ -201,27 +203,43 @@ def scan_heights(app, scene, objects, skill, heights, wrist_views):
         views[0]["area"] = area(o["contour"], app.to_table, app.wrist_lens, views[0]["T"])
         obj = {"mask": mask_of(o["contour"], scene.shape), "floor": o["footprint_table"],
                "external": app.external_lens, "T_base_external": app.T_base_external}
-        measured[o["name"]] = app.pool.submit(measure, views, app.wrist_lens, app.plane, obj)
+        measured[o["name"]] = (views, app.pool.submit(measure, views, app.wrist_lens, app.plane, obj))
     if todo:
         app.to_rest()
-    for name, future in measured.items():
+    for name, job in measured.items():
+        views, future = job or ([], None)
         height, unsure, infos = app.wait(future, [(f"Measuring {name}", ui.WHITE)]) if future else (None, True, [])
-        print(f"{name}: height {height}, unsure {unsure}, pairs {infos}")
+        save_scan(name, views, height, unsure, infos)
         image = draw(scene, objects, highlight=next(i for i, o in enumerate(objects) if o["name"] == name))  # noqa: B023
+        # beside it: view 1 with the pixels the height came from, coloured by height (blue table, red top)
+        measured_from = next((i for i in infos if "map" in i), {})
+        side = overlay(views[0]["image"], measured_from, app.wrist_lens, height) if views else None
         if height is None:
             problem = next((i["problem"] for i in infos if i.get("problem")), "not enough views")
-            heights[name] = type_height(app, image, f"No height for {name} ({problem}): type it")
+            heights[name] = type_height(app, image, f"No height for {name} ({problem}): type it", side)
             continue
         while True:
             key = app.show(image, [(f"{name}: {height * 100:.1f} cm" + (" (unsure)" if unsure else ""),
                                     ui.YELLOW if unsure else ui.GREEN),
-                                   ("Enter: accept | E: type the height | Esc: quit", ui.WHITE)])
+                                   ("Enter: accept | E: type the height | Esc: quit", ui.WHITE)], side)
             if key == ui.KEY_ENTER:
                 heights[name] = height
                 break
             if key == KEY_E:
-                heights[name] = type_height(app, image, f"Height of {name}")
+                heights[name] = type_height(app, image, f"Height of {name}", side)
                 break
+
+
+def save_scan(name, views, height, unsure, infos):
+    """Every height scan to scans/<time>_<name>/ (views, camera poses, each pair's details), to re-check it offline."""
+    folder = SCANS_DIR / f"{datetime.now().strftime('%Y%m%d_%H%M%S')}_{name}"
+    folder.mkdir(parents=True, exist_ok=True)
+    for k, view in enumerate(views):
+        cv2.imwrite(str(folder / f"view_{k}.png"), view["image"])
+    save_json(folder / "scan.json", {"height_m": height, "unsure": unsure,
+                                     "T_base_wrist": [v["T"].tolist() for v in views],
+                                     "pairs": [{k: v for k, v in i.items() if k != "map"} for i in infos]})
+    print(f"{name}: height {height}, unsure {unsure}, saved {folder}")
 
 
 def mask_of(contour, shape):
@@ -231,12 +249,11 @@ def mask_of(contour, shape):
 
 
 def record(app, folder):
-    while app.live([("Enter: link the leader arm and start the Demonstration | Esc: quit", ui.YELLOW)],
-                   wrist=True) != ui.KEY_ENTER:
+    while app.live([("Enter: link the leader arm and start the Demonstration | Esc: quit", ui.YELLOW)]) != ui.KEY_ENTER:
         pass
     while gap := leader_gap(app.leader.read(), app.follower.read()):  # no jump when the leader takes over
         app.live([("Move the leader to match the follower: " + "  ".join(f"{j} {d:+.0f}" for j, d in gap.items()),
-                   ui.YELLOW)], wrist=True)
+                   ui.YELLOW)])
     app.moved = True
     recording, start = Recording(folder), time.monotonic()
     try:
@@ -245,10 +262,8 @@ def record(app, folder):
             follower, leader, load = teleop_step(app.follower, app.leader)
             wrist, external = app.wrist.read_latest(), app.external.read_latest()
             recording.add(tick, follower, leader, load, wrist, external)
-            key = ui.show(WINDOW, ui.compose([external, wrist], [
-                (f"Recording {tick - start:.1f} s | Enter: stop | Esc: stop the arm", ui.RED)]))
-            if key == ui.KEY_ESC:
-                raise Cancelled
+            key = app.show(external, [(f"Recording {tick - start:.1f} s | Enter: stop | Esc: stop the arm", ui.RED)],
+                           side=wrist)
             if key == ui.KEY_ENTER:
                 break
             time.sleep(max(0.0, 1 / RATE_HZ - (time.monotonic() - tick)))

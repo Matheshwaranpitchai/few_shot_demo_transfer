@@ -5,8 +5,10 @@ App(settings, leader=False)
   .follower, .leader (LeaderAtFollower), .external, .wrist, .rest (the pose the arm started in: the Rest Pose)
   .take_empty_scene() -> image         Enter takes it, with the arm at Rest Pose
   .sleep(seconds)
-  .show(image, lines) -> key           one picture plus status lines; Esc raises Cancelled
-  .live(lines, wrist=False) -> key     the live External Camera (and Wrist Camera) view
+  .show(image, lines, side=None) -> key   `image` (External Camera size) beside the live Wrist Camera (or `side`),
+                                       plus status lines; Esc raises Cancelled. Both cameras always show.
+  .live(lines) -> key                  both cameras live
+  .to_image(x, y) -> (x, y)            a mouse position on the left panel, in that picture's pixels
   .wait(future, lines)                 keep the window alive until slow work (DINOv2, IK) is done
   .move(target, lines, check=None)     smooth joint move that keeps the window alive; check() runs every tick
   .stop_and_hold()                     after Esc: hold the arm where it is until Enter, then go to rest
@@ -28,6 +30,7 @@ from demo_transfer.motion import move_to
 from demo_transfer.robot import ARM_JOINTS, Follower, Leader, LeaderAtFollower
 
 WINDOW = "Few-shot demo transfer"
+PANEL_HEIGHT = 450  # two 16:9 camera panels side by side: 1600 px wide
 
 
 class Cancelled(Exception):
@@ -70,33 +73,30 @@ class App:
     def sleep(self, seconds):
         time.sleep(seconds)
 
-    def show(self, image, lines):
-        footer = np.zeros((26 * len(lines) + 12, image.shape[1], 3), np.uint8)
-        ui.draw_text(footer, lines, scale=0.6)
-        key = ui.show(WINDOW, np.vstack([image, footer]))
+    def show(self, image, lines, side=None):
+        side = self.wrist.read_latest() if side is None else side
+        key = ui.show(WINDOW, ui.compose([image, side], lines, (self.external.label, self.wrist.label), PANEL_HEIGHT))
         if key == ui.KEY_ESC:
             raise Cancelled
         return key
 
-    def live(self, lines, wrist=False):
-        if not wrist:
-            return self.show(self.external.read_latest(), lines)
-        key = ui.show(WINDOW, ui.compose([self.external.read_latest(), self.wrist.read_latest()], lines,
-                                         (self.external.label, self.wrist.label)))
-        if key == ui.KEY_ESC:
-            raise Cancelled
-        return key
+    def live(self, lines):
+        return self.show(self.external.read_latest(), lines)
 
-    def wait(self, future, lines, wrist=False):
+    def to_image(self, x, y):
+        scale = self.external_lens[2][1] / PANEL_HEIGHT  # the left panel is the External Camera's picture, scaled
+        return round(x * scale), round(y * scale)
+
+    def wait(self, future, lines):
         while not future.done():
-            self.live(lines, wrist)
+            self.live(lines)
         return future.result()
 
     def move(self, target, lines, check=None):
         self.moved = True
 
         def tick(seconds):
-            self.live(lines, wrist=True)
+            self.live(lines)
             if check:
                 check()  # may raise, e.g. a drop while carrying
             time.sleep(seconds)

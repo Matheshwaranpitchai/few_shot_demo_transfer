@@ -103,7 +103,7 @@ def close_gripper(app, target, label):
         if app.follower.read_gripper_load() > LOAD_LIMIT:
             command = max(command, measured - LOAD_CLAMP_UNITS)  # lower = more closed
         app.follower.command({"gripper": command})
-        app.live([(f"{label}: closing", ui.WHITE)], wrist=True)
+        app.live([(f"{label}: closing", ui.WHITE)])
         app.sleep(1 / RATE_HZ)
     return app.follower.read()["gripper"]
 
@@ -137,8 +137,7 @@ def relocate(app, p, skill, embedder, wrist_refs):
     T[2, 3] += RETRY_LIFT_M
     lifted, _, _, _ = app.kin.ik(T, q, rot_weight=TRANSIT_ROT_WEIGHT_M)
     app.move({**lifted, "gripper": p["gripper_open"]}, [("Pick Miss: lifting and opening", ui.RED)])
-    frame, _, _ = wait_still(app.wrist.async_read, lambda f, s: app.live([("Pick Miss: looking", ui.RED)],
-                                                                         wrist=True))
+    frame, _, _ = wait_still(app.wrist.async_read, lambda f, s: app.live([("Pick Miss: looking", ui.RED)]))
     name = p["name"]
     if name not in wrist_refs:
         views = [cv2.imread(str(skill["folder"] / v)) for v in skill["objects"][name]["wrist_views"]]
