@@ -3,7 +3,7 @@ import numpy as np
 from test_stereo import DIST, ORIGIN, TOP_M, K, camera, render
 
 from demo_transfer.kinematics import Kinematics
-from demo_transfer.scan import in_scan_zone, measure_height, plan_views, scan_zone_radius, wait_still
+from demo_transfer.scan import in_scan_zone, measure_height, plan_views, scan_zone, wait_still
 
 REST = {"shoulder_pan": 0.0, "shoulder_lift": -100.0, "elbow_flex": 90.0, "wrist_flex": 60.0, "wrist_roll": 0.0,
         "gripper": 0.0}
@@ -12,10 +12,11 @@ T_TOOL_WRIST = np.eye(4)  # camera looking along the tool's z axis
 
 def test_scan_zone_covers_the_rest_pose_and_flags_objects_inside():
     kin = Kinematics()
-    radius = scan_zone_radius(kin, REST)
-    assert np.linalg.norm(kin.fk(REST)[:2, 3]) < radius < 0.45
-    assert in_scan_zone([[radius - 0.01, 0], [radius + 0.05, 0]], radius)
-    assert not in_scan_zone([[radius + 0.01, 0], [radius + 0.05, 0.02]], radius)
+    zone = (cx, cy), radius = scan_zone(kin, REST)
+    assert np.allclose([cx, cy], [0.039, 0], atol=0.002)  # the pan axis, in front of the base origin
+    assert np.linalg.norm(kin.fk(REST)[:2, 3] - [cx, cy]) < radius < 0.3
+    assert in_scan_zone([[cx + radius - 0.01, cy], [cx + radius + 0.05, cy]], zone)
+    assert not in_scan_zone([[cx + radius + 0.01, cy], [cx - radius - 0.01, cy]], zone)
 
 
 def test_views_differ_from_rest_only_in_pan_and_flex_and_aim_at_the_target():
